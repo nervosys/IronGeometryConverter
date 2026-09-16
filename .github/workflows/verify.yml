@@ -1,0 +1,107 @@
+# What this can check, and what it cannot.
+#
+# It runs the portable half of the verification: the Rust suite, clippy, the
+# plugin tests against the real shared library, and the C ABI smoke test
+# compiled and linked from a real C program. On Linux as well as Windows,
+# because until this workflow existed the engine had only ever been built on
+# Windows, and a platform assumption is invisible until something else compiles
+# it.
+#
+# It cannot run anything that needs a host application. FreeCAD, Unreal, Isaac
+# Sim, SolidWorks and AutoCAD are not on a runner, so `plugins/tests/hosts` is
+# out of reach here and stays a thing a person runs on a machine that has them.
+# That gap is the reason the Unreal plugin shipped for as long as it did unable
+# to build or load: nothing had ever compiled it. CI narrows the gap; it does
+# not close it.
+#
+# See plugins/tests/README.md for what the stub harness covers and what it
+# explicitly does not.
+
+name: verify
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Both platforms report, rather than the first failure hiding the second.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Test
+        run: cargo test --workspace
+
+      # Not `-D warnings`: the workspace carries a handful of cosmetic style
+      # lints, and failing on those would train people to stop reading the
+      # output. The standard this project holds is zero clippy *errors*, which
+      # is what a bare run enforces.
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+  bindings:
+    name: bindings and plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the shared library
+        run: cargo build --release -p iron-ffi
+
+      # The plugins run against the real engine with their hosts stubbed. This
+      # is the layer that catches a wrong operation name, an argument the
+      # ontology refuses, or geometry handed over in the wrong units.
+      - name: Plugin tests
+        env:
+          IRONGEOMETRY_LIB: target/release/libirongeometry.so
+        run: python -m unittest discover plugins/tests -v
+
+      # Compiled against the published header and linked against the built
+      # library, so a header that has drifted from the implementation fails
+      # here rather than in someone else's build.
+      - name: C ABI
+        run: |
+          cc -I crates/iron-ffi/include \
+             crates/iron-ffi/examples/abi_smoke.c \
+             -L target/release -lirongeometry \
+             -o abi_smoke
+          LD_LIBRARY_PATH=target/release ./abi_smoke
+
+      # The examples are compiled by `cargo test` but never run by it, and the
+      # README quotes their numbers.
+      - name: Examples
+        run: |
+          cargo run --release -p iron-encode --example fit_to_field
+          cargo run --release -p iron-ops --example fit_cage_to_scan
