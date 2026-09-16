@@ -33,28 +33,44 @@ about the geometry comes back as vertices to move.
 
 ## Performance
 
-Measured on a 200,000-triangle mesh, release build, on a twelve-core desktop.
-Every figure is the **fastest of interleaved runs**, because contention only
-ever adds time and the minimum is the closest estimate of the work itself.
+On a 200,000-triangle mesh, release build, twelve-core desktop. Every figure is
+the **fastest of interleaved runs**: contention only ever adds time, so the
+minimum is the closest estimate of the work itself.
+
+Two significant figures, and not by modesty. Measuring the same operation twice
+within one run gave 139 and 166 ns per triangle, so the precision here is around
+±20% and a third digit would be invented.
 
 | Stage | Cost | Scaling |
 |---|---|---|
-| sum of face areas *(control)* | 2.4 ns/tri | ×1.02 |
-| element quality | 41 ns/tri | linear |
-| topology (`Adjacency::build`) | 166 ns/tri | ×0.97 |
-| mass properties | 155 ns/tri | ×0.83 |
-| repair | 792 ns/tri | ×1.19 |
-| BVH build | 888 ns/tri | as `O(n log n)` declares |
-| surface samples | 36 ns/sample | flat in mesh size |
-| signed-distance grid | 5,400 ns/cell | flat in resolution |
-| ...truncated to a band | **1,650 ns/cell** | 3.3× faster |
+| sum of face areas *(the control)* | 2.4 ns/tri | ×1.02 |
+| element quality | 25 ns/tri | linear |
+| topology (`Adjacency::build`) | 140–170 ns/tri | ×0.97 |
+| mass properties | 160 ns/tri | ×0.83 |
+| repair | 790 ns/tri | ×1.19 |
+
+The control comes first on purpose: it says what linear work costs on this
+hardware, so the other rows mean something. `Bvh::build` is deliberately absent
+— it is the one stage here that is not meant to be linear, and no run measuring
+it has yet passed the validity check below. Its growth matched what `O(n log n)`
+predicts to within 7% on a run that did not, which is suggestive and not a
+number to publish.
+
+Encoding costs, from `workflow_bench` rather than the controlled probe, so read
+them as indicative:
+
+| | Cost |
+|---|---|
+| surface samples | 37 ns/sample, flat in mesh size |
+| signed-distance grid | ~5,400 ns/cell, flat in resolution |
+| ...truncated to a band | ~1,650 ns/cell — **3.3× faster** |
 
 Two recent changes, each verified to produce byte-identical output:
 
 - **Truncated distance fields.** A model learning a level set trains on a
   truncated field, so the engine no longer computes exact distances deep inside
-  a solid and discards them. Fitting a mesh to a field — `fit_to_field` — went
-  from **13.45 s to 4.25 s**, every reported number unchanged.
+  a solid and then discards them. Fitting a mesh to a field — `fit_to_field` —
+  went from **13.45 s to 4.25 s**, every reported number unchanged.
 - **Flat adjacency storage.** Connectivity was held in a `HashMap<Edge,
   Vec<EdgeUse>>` plus two `Vec`s per vertex: half a million small allocations on
   the mesh above. Stored flat, the build is **6.7× faster and linear again**,
@@ -69,16 +85,22 @@ cargo run --release -p iron-agent --example bvh_query_cost   # where a query's c
 ```
 
 `scaling_probe` carries a control — a plain sum over face areas, unarguably
-linear in the faces — and judges every other stage against it. That converts an
+linear in the faces — and judges every other stage against it, which turns an
 absolute the machine can distort into a ratio it mostly cannot.
 
 It also lets a run **invalidate itself**. A sum over faces is flat by
 construction, so if the control grows, the measurement is contaminated and the
-probe says so. The direction of that failure is the part worth knowing: a slow
-control inflates every allowance derived from it, so a busy machine reports
-every stage as comfortably within budget. It does not make defects look worse —
-it hides them. The table above comes from runs whose control held at 2.4 ns per
-triangle across all three sizes.
+probe says so and stops you using it.
+
+The direction of that failure is worth knowing, because it is the opposite of
+the instinct. A slow control *inflates* every allowance derived from it, so a
+contaminated run reports every stage as comfortably within budget. One measured
+here at ×3.49, on a machine at 100% CPU, rated all six stages between 0.38× and
+0.59× of allowance: uniformly excellent, and meaningless. **A busy machine does
+not make defects look worse. It hides them.**
+
+The table above is from runs whose control held at 2.4 ns per triangle across
+all three sizes. An attempt to refresh it was refused by that check.
 
 ## The five claims, and what backs each
 
