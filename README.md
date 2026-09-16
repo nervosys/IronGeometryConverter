@@ -31,6 +31,55 @@ about the geometry comes back as vertices to move.
 
 ---
 
+## Performance
+
+Measured on a 200,000-triangle mesh, release build, on a twelve-core desktop.
+Every figure is the **fastest of interleaved runs**, because contention only
+ever adds time and the minimum is the closest estimate of the work itself.
+
+| Stage | Cost | Scaling |
+|---|---|---|
+| sum of face areas *(control)* | 2.4 ns/tri | ×1.02 |
+| element quality | 41 ns/tri | linear |
+| topology (`Adjacency::build`) | 166 ns/tri | ×0.97 |
+| mass properties | 155 ns/tri | ×0.83 |
+| repair | 792 ns/tri | ×1.19 |
+| BVH build | 888 ns/tri | as `O(n log n)` declares |
+| surface samples | 36 ns/sample | flat in mesh size |
+| signed-distance grid | 5,400 ns/cell | flat in resolution |
+| ...truncated to a band | **1,650 ns/cell** | 3.3× faster |
+
+Two recent changes, each verified to produce byte-identical output:
+
+- **Truncated distance fields.** A model learning a level set trains on a
+  truncated field, so the engine no longer computes exact distances deep inside
+  a solid and discards them. Fitting a mesh to a field — `fit_to_field` — went
+  from **13.45 s to 4.25 s**, every reported number unchanged.
+- **Flat adjacency storage.** Connectivity was held in a `HashMap<Edge,
+  Vec<EdgeUse>>` plus two `Vec`s per vertex: half a million small allocations on
+  the mesh above. Stored flat, the build is **6.7× faster and linear again**,
+  carrying topology 12.3×, mass properties 5.8× and repair 4.5× with it.
+
+### Reproducing these, and reading them honestly
+
+```bash
+cargo run --release -p iron-agent --example workflow_bench   # the stages
+cargo run --release -p iron-agent --example scaling_probe    # is it really linear?
+cargo run --release -p iron-agent --example bvh_query_cost   # where a query's cost goes
+```
+
+`scaling_probe` carries a control — a plain sum over face areas, unarguably
+linear in the faces — and judges every other stage against it. That converts an
+absolute the machine can distort into a ratio it mostly cannot.
+
+It also lets a run **invalidate itself**. A sum over faces is flat by
+construction, so if the control grows, the measurement is contaminated and the
+probe says so. The direction of that failure is the part worth knowing: a slow
+control inflates every allowance derived from it, so a busy machine reports
+every stage as comfortably within budget. It does not make defects look worse —
+it hides them. The table above comes from runs whose control held at 2.4 ns per
+triangle across all three sizes.
+
 ## The five claims, and what backs each
 
 ### 1. Fully differentiable
