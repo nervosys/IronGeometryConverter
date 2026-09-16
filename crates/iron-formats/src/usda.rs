@@ -63,6 +63,28 @@ fn parse_points(body: &str) -> Vec<Vec3<f64>> {
 }
 
 /// Parse a flat comma-separated integer list.
+/// USD writes indices and counts as signed integers, and they are meaningless
+/// when negative.
+///
+/// `as u32` on an `i64` wraps, so `-1` became 4,294,967,295 and travelled on as
+/// a plausible-looking count. Refusing here keeps the error at the point where
+/// the cause is still legible, rather than at a later check reporting a number
+/// that says nothing about what was actually in the file.
+fn non_negative(values: Vec<i64>, field: &str, mesh: &str) -> Result<Vec<u32>> {
+    values
+        .into_iter()
+        .map(|v| {
+            u32::try_from(v).map_err(|_| {
+                IronError::parse(
+                    "usda",
+                    Location::Unknown,
+                    format!("mesh `{mesh}`: {field} contains {v}, which is not a valid count or index"),
+                )
+            })
+        })
+        .collect()
+}
+
 fn parse_ints(body: &str) -> Vec<i64> {
     body.split(|c: char| c == ',' || c.is_whitespace())
         .filter(|s| !s.is_empty())
@@ -194,12 +216,14 @@ impl Importer for UsdaImporter {
                 continue;
             }
 
-            let indices: Vec<u32> = array_after(&body, "faceVertexIndices")
-                .map(|b| parse_ints(b).into_iter().map(|i| i as u32).collect())
-                .unwrap_or_default();
-            let counts: Vec<u32> = array_after(&body, "faceVertexCounts")
-                .map(|b| parse_ints(b).into_iter().map(|i| i as u32).collect())
-                .unwrap_or_default();
+            let indices: Vec<u32> = match array_after(&body, "faceVertexIndices") {
+                Some(b) => non_negative(parse_ints(b), "faceVertexIndices", &name)?,
+                None => Vec::new(),
+            };
+            let counts: Vec<u32> = match array_after(&body, "faceVertexCounts") {
+                Some(b) => non_negative(parse_ints(b), "faceVertexCounts", &name)?,
+                None => Vec::new(),
+            };
 
             if indices.is_empty() || counts.is_empty() {
                 return Err(IronError::parse(
@@ -208,8 +232,15 @@ impl Importer for UsdaImporter {
                     format!("mesh `{name}` has points but no faceVertexIndices/faceVertexCounts"),
                 ));
             }
-            let declared: u32 = counts.iter().sum();
-            if declared as usize != indices.len() {
+            // Summed as `u64`, not `u32`. Every one of these comes from the
+            // file, and `u32` addition overflows — a panic where overflow
+            // checks are on, and a wrapped total that could *match*
+            // `indices.len()` where they are not, which would let a mesh
+            // through on arithmetic that had quietly gone around the houses.
+            // The count of entries is bounded by the file length, so a `u64`
+            // total of `u32` values cannot overflow in turn.
+            let declared: u64 = counts.iter().map(|c| u64::from(*c)).sum();
+            if declared != indices.len() as u64 {
                 return Err(IronError::parse(
                     "usda",
                     Location::Unknown,
@@ -373,6 +404,51 @@ mod tests {
 
     fn read(text: &str) -> Result<Document<f64>> {
         UsdaImporter.read(text.as_bytes(), &ImportContext::default())
+    }
+
+    /// `faceVertexCounts` were summed as `u32`, and every one of them comes
+    /// from the file. Found by the fuzz target in `fuzz/` once the corpus was
+    /// seeded from our own writers — random bytes never got this deep into a
+    /// USDA document.
+    ///
+    /// ```text
+    /// panicked at core/src/iter/traits/accum.rs: attempt to add with overflow
+    /// ```
+    ///
+    /// The panic is again the lucky outcome. Without overflow checks the total
+    /// wraps, and a wrapped total can *equal* `indices.len()` — so the check
+    /// that exists to catch a disagreeing header would pass a mesh whose counts
+    /// are nonsense.
+    #[test]
+    fn face_counts_that_overflow_their_sum_are_refused() {
+        let text = "#usda 1.0\n\
+            def Mesh \"m\"\n{\n\
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n\
+                int[] faceVertexCounts = [4000000000, 4000000000]\n\
+                int[] faceVertexIndices = [0, 1, 2]\n\
+            }\n";
+        let error = read(text).expect_err("counts summing past u32 were accepted");
+        let said = format!("{error}");
+        assert!(said.contains("sum to"), "{said}");
+    }
+
+    /// The other half: `as u32` on an `i64` wraps, so `-1` arrived as
+    /// 4,294,967,295 and was reported as a count the file never contained.
+    #[test]
+    fn a_negative_count_is_named_rather_than_wrapped() {
+        let text = "#usda 1.0\n\
+            def Mesh \"m\"\n{\n\
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n\
+                int[] faceVertexCounts = [-1]\n\
+                int[] faceVertexIndices = [0, 1, 2]\n\
+            }\n";
+        let error = read(text).expect_err("a negative faceVertexCount was accepted");
+        let said = format!("{error}");
+        assert!(said.contains("-1"), "the error should quote what was in the file: {said}");
+        assert!(
+            !said.contains("4294967295"),
+            "the wrapped value reached the message: {said}"
+        );
     }
 
     const TRIANGLE: &str = "#usda 1.0\n(\n    upAxis = \"Z\"\n    metersPerUnit = 0.01\n)\n\

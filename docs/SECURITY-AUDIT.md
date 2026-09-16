@@ -228,28 +228,50 @@ finding. `overflow-checks` is on despite the release profile, because a size
 computed by wrapping arithmetic is how a bounds check gets skipped, and a
 fuzzer that let it wrap silently would walk past the bug.
 
-**It found two bugs, the first in under three minutes.** See findings 8 and 9.
-That is the case for this control, made better than any argument could: the
-first thing anyone ever ran against these readers produced an uncatchable abort
-from twenty-six bytes, and the second run — after that fix — found an arithmetic
-overflow underneath it.
+**It found three bugs — the first in under three minutes, and one more each
+time the harness was improved.** See findings 8, 9 and 10. That is the case for
+this control, made better than any argument could: the first thing anyone ever
+ran against these readers produced an uncatchable abort from twenty-six bytes;
+re-running after that fix found an arithmetic overflow underneath it; and
+seeding the corpus found a third in a parser the earlier runs had barely
+entered.
 
-Measured, after both fixes, with no panic, abort or hang in either:
+Measured, each after the fixes it prompted, with no panic, abort or hang:
 
-| Target | Executions | Duration |
-|---|---|---|
-| `read_detected` | 631,142 | 301 s |
-| `read_as_format` | 168,291 | 301 s |
+| Target | Corpus | Executions | Duration | Coverage |
+|---|---|---|---|---|
+| `read_detected` | none | 631,142 | 301 s | 2,368 |
+| `read_as_format` | none | 168,291 | 301 s | 1,774 |
+| `read_detected` | 68 seeds | 66,570 | 421 s | 5,786 |
 
-The second is four times slower per execution because it reaches parsers that
-detection would have turned away at the first byte — which is the reason it
-exists.
+Read those together rather than as a ranking. The seeded run does an order of
+magnitude fewer executions and is worth far more: each one carries a real file
+through a real parser instead of dying at a magic-number check, and coverage
+lands at more than twice the unseeded figure. Executions per second is the
+metric that flatters a fuzzer doing nothing. `read_as_format` is slower per
+execution for the same reason — it reaches parsers detection would have turned
+away at the first byte, which is why it exists.
 
-What this does **not** amount to: a five-minute local run is a smoke test, not
-assurance. There is no seeded corpus, no continuous runs, no CI, and no coverage
-measurement. What can honestly be said is that the harness exists, runs, found
-two real defects immediately, and found nothing further in the time it was
-given — recorded with the actual run length rather than as "fuzzed".
+Those two runs were unseeded, which understates and overstates different things.
+`cargo run -p iron-formats --example write_seeds` now writes a corpus from the
+project's own exporters — 68 files, every writable format across four documents
+(triangles, quads, an open surface with no volume, a point cloud), so the
+writers' branches are all represented. IGX goes through its path-based writer,
+deliberately: it cannot be written any other way, and it is the format finding 8
+was in, so a corpus that skipped it would omit the one parser with a known bomb.
+
+The tool counts the files it left on disk rather than the writes it thinks it
+made. The first version reported 68 seeds into a directory holding 58, because
+`StlAscii` and `StlBinary` both claim `.stl` and overwrote each other, as did
+the two PLY variants. A tally kept by the loop that does the writing cannot
+catch that; counting the directory afterwards can, and now does, as a hard
+failure.
+
+What this still does **not** amount to: a local run of minutes is a smoke test,
+not assurance. There are no continuous runs, no CI, and no coverage measurement.
+What can honestly be said is that the harness exists, runs, found two real
+defects immediately, and found nothing further in the time it was given —
+recorded with the actual run lengths rather than as "fuzzed".
 
 ### 8. The IGX container had the same allocation bomb — fixed
 
@@ -311,12 +333,41 @@ the fuzz profile not turned `overflow-checks` on against the release default,
 this would have wrapped silently and the fuzzer would have walked straight past
 it.
 
+### 10. USDA summed file-supplied face counts in `u32` — fixed
+
+Found on the *first seeded run*, which is the argument for seeding the corpus
+rather than only building the harness:
+
+```text
+panicked at core/src/iter/traits/accum.rs: attempt to add with overflow
+```
+
+`faceVertexCounts` is read from the file and summed to check it agrees with the
+number of indices. The sum was a `u32`. Seeding pushed coverage from 2,368
+features to 5,229 — more than double — and random bytes had simply never
+reached this deep into a USDA document before.
+
+Same shape as finding 9, and the same reason it matters beyond the panic: where
+overflow checks are off the total wraps, and **a wrapped total can equal
+`indices.len()`**. The check that exists to catch a header disagreeing with its
+body would then pass a mesh whose counts are nonsense. Now summed as `u64`,
+which cannot overflow in turn because the number of entries is bounded by the
+file length.
+
+Underneath it, a second defect in the same two lines: `parse_ints` returns
+`i64` and the result was cast with `as u32`, which wraps. A `faceVertexCount` of
+`-1` became 4,294,967,295 and was then reported back in an error message as a
+count the file never contained. Both fields now go through `non_negative`, which
+refuses the value and quotes what was actually there. Its test asserts the
+message contains `-1` *and* does not contain `4294967295` — a fix that merely
+moved the wrapped number somewhere else would pass a weaker test.
+
 ## Framework summary
 
 | Framework | Status |
 |---|---|
 | CVE / RustSec | 0 advisories, 52 crates. Now enforced by `cargo deny`. |
-| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8 and 9). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
+| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9 and 10). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
 | NIST FIPS | Not FIPS-validated and does not claim to be. The one cryptographic primitive is named, with its limits, in `SECURITY.md`. |
 | CMMC 2.0 | CM.L2-3.4.2, IR.L2-3.6.1 and AC.L1-3.1.1 / AC.L2-3.1.3 addressed. The access-control and audit families are largely N/A to a library with no users, sessions, or network surface — an integrator inherits them, they are not satisfied here. |
 
@@ -326,6 +377,10 @@ it.
   regression test carrying the fuzzer's input (finding 8).
 - `off::infer_vertex_extras` is saturating, so a header count cannot wrap the
   guard that is meant to reject it (finding 9).
+- `usda` sums face counts in `u64` and refuses negative ones by name rather
+  than wrapping them (finding 10).
+- `write_seeds` builds a fuzz corpus from the project's own exporters, and
+  verifies what landed on disk rather than what it thinks it wrote.
 - `fuzz/` — two `cargo-fuzz` targets over all fourteen formats, and a README
   covering the Windows ASan runtime that otherwise looks like a broken target.
 - `cargo clippy --all-targets -- -D warnings` passes workspace-wide.

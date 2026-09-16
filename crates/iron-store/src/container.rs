@@ -570,7 +570,7 @@ mod tests {
         let result = IgxReader::open(&path);
         let _ = std::fs::remove_file(&path);
 
-        let error = result.err().expect("a 26-byte archive claiming 4.2 exabytes was accepted");
+        let error = result.expect_err("a 26-byte archive claiming 4.2 exabytes was accepted");
         let said = format!("{error}");
         assert!(said.contains("manifest declares"), "{said}");
         // Six bytes follow the twenty-byte header, and the message should say

@@ -44,6 +44,35 @@ Alternatively `cargo +nightly fuzz run --sanitizer=none <target>`, which drops
 ASan — fine for finding panics and aborts, and the wrong choice if you want the
 memory-error detection that is the reason to run ASan in the first place.
 
+## Seed the corpus first
+
+Random bytes almost never get past a magic number, so an unseeded run spends
+most of its budget rediscovering that `IRONGEOM` and `solid ` are the ways in
+while the parser *behind* the header stays shallow. Seed it from our own
+writers:
+
+```sh
+cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_detected
+```
+
+That writes a valid file per writable format across four documents — triangles,
+quads, an open surface with no volume, and a point cloud — so the writers'
+different branches are all represented. IGX goes through its path-based writer
+rather than `write_as`, deliberately: an archive is written to a path because it
+exists for models too large to hold, and IGX is where finding 8 was, so a corpus
+that skipped it would omit the one format with a known bomb.
+
+`fuzz/corpus/` is not tracked. Regenerating it is one command, and a corpus
+grows as libFuzzer works, so committing it would mean committing build output
+that changes on every run.
+
+A caveat for `read_as_format`: it takes `(Which, &[u8])` through `arbitrary`,
+which draws the enum's bytes from the *end* of the input, so a bare file is not
+a well-formed input for that target. Seeding it with plain files still helps —
+they decode as some format with the body slightly shortened — but it is a weaker
+seed than it looks, which is worth knowing rather than assuming the corpus does
+more than it does.
+
 ## The two targets
 
 **`read_detected`** feeds arbitrary bytes to `Registry::read`, which sniffs the
