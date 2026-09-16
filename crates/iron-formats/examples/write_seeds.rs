@@ -58,6 +58,9 @@ fn main() {
 
     let mut written = 0usize;
     let mut skipped = 0usize;
+    // Every name this run writes, so a collision is caught by the set shrinking
+    // rather than by trusting the counter that the writing loop keeps.
+    let mut names = std::collections::BTreeSet::new();
 
     for format in registry.writable() {
         // Handled below through its path-based writer, which is the only way it
@@ -79,6 +82,7 @@ fn main() {
                     match std::fs::write(&path, &bytes) {
                         Ok(()) => {
                             println!("{name}: {} bytes", bytes.len());
+                            names.insert(name);
                             written += 1;
                         }
                         Err(e) => {
@@ -110,6 +114,7 @@ fn main() {
             Ok(()) => match std::fs::metadata(&path) {
                 Ok(meta) => {
                     println!("{name}: {} bytes", meta.len());
+                    names.insert(name);
                     written += 1;
                 }
                 Err(e) => {
@@ -133,23 +138,23 @@ fn main() {
         std::process::exit(1);
     }
 
-    // Count what actually landed rather than trusting the tally. The first
-    // version of this tool reported 68 seeds into a directory holding 58,
-    // because two formats sharing an extension overwrote each other. A count
-    // that comes from the same loop that did the writing cannot catch that.
-    match std::fs::read_dir(&directory).map(|entries| entries.count()) {
-        Ok(on_disk) if on_disk != written => {
-            eprintln!(
-                "{written} seeds reported but {on_disk} files on disk — \
-                 names are colliding and seeds are being lost"
-            );
-            std::process::exit(1);
-        }
-        Ok(_) => {}
-        Err(e) => {
-            eprintln!("cannot count {}: {e}", directory.display());
-            std::process::exit(1);
-        }
+    // Check the tally against the *distinct names* this run wrote, not against
+    // the contents of the directory. The first version of this tool reported 68
+    // seeds into a directory holding 58, because two formats sharing an
+    // extension overwrote each other — a count kept by the loop doing the
+    // writing cannot catch that.
+    //
+    // Counting the directory instead was the obvious fix and the wrong one: a
+    // corpus is normally re-seeded after libFuzzer has already grown it to
+    // thousands of entries, so that check failed on the ordinary case. Distinct
+    // names catches the collision without assuming the directory is ours alone.
+    if names.len() != written {
+        eprintln!(
+            "{written} seeds written but only {} distinct names — \
+             seeds are overwriting each other",
+            names.len()
+        );
+        std::process::exit(1);
     }
 
     let unwritable: Vec<&str> = Format::ALL

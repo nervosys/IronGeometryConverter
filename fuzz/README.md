@@ -62,6 +62,9 @@ rather than `write_as`, deliberately: an archive is written to a path because it
 exists for models too large to hold, and IGX is where finding 8 was, so a corpus
 that skipped it would omit the one format with a known bomb.
 
+Re-seeding an existing corpus is fine and expected — libFuzzer grows the
+directory as it works, and the seeds simply get overwritten with themselves.
+
 `fuzz/corpus/` is not tracked. Regenerating it is one command, and a corpus
 grows as libFuzzer works, so committing it would mean committing build output
 that changes on every run.
