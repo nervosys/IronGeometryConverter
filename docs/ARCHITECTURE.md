@@ -170,12 +170,19 @@ in the faces, on runs whose control validated as flat:
 
 | | 4k tri | 40k tri | 200k tri | growth |
 |---|---|---|---|---|
-| sum of face areas (control) | 2.4 ns/tri | 2.4 | 2.4 | ×1.02 |
-| `Adjacency::build` | 171 ns/tri | 145 | 166 | ×0.97 |
+| sum of face areas (control) | 2.4 ns/tri | 2.5 | 2.7 | ×1.12 |
+| `Adjacency::build` | 117 ns/tri | 123 | 144 | ×1.23 |
+| the same, reached via `topology` | 148 ns/tri | 132 | 145 | ×0.98 |
 
-About 170 nanoseconds per triangle, flat — 33 milliseconds for a 200,000
-triangle mesh. That is the price of never holding a stale adjacency, and it is
-low enough that the question does not arise.
+About 145 nanoseconds per triangle at the largest size — 29 milliseconds for a
+200,000 triangle mesh. That is the price of never holding a stale adjacency, and
+it is low enough that the question does not arise.
+
+The last two rows are the same work measured by two routes in the same run, and
+they agree to 0.7% at 200k. That is worth stating because it is the honest
+measure of this instrument's precision *within* a validated run. Between runs it
+is far looser: the control itself has read 2.4 and 4.1 nanoseconds per triangle
+on the same binary, so figures from different runs must not be compared.
 
 It was not always. The structure previously held a `HashMap<Edge, Vec<EdgeUse>>`
 and two `Vec<u32>` per vertex, which is one heap allocation per edge and two per
