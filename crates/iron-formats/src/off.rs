@@ -77,7 +77,13 @@ impl Importer for OffImporter {
 
         // Vertices may carry extra columns (colour, normals). The count of
         // values per vertex is inferred from how many remain before the faces.
-        let mut positions = Vec::with_capacity(vertex_count);
+        // Bounded by what is left to read, not by what the header claims: each
+        // vertex needs at least three numbers, so the file cannot hold more
+        // than a third of the remaining tokens however many it says.
+        let mut positions = Vec::with_capacity(crate::format::reserve_for(
+            vertex_count,
+            tokens.len().saturating_sub(at) / 3,
+        ));
         let extra = infer_vertex_extras(&tokens, at, vertex_count, face_count);
         for _ in 0..vertex_count {
             let x = number(&mut at, "a vertex coordinate")?;
@@ -220,6 +226,23 @@ mod tests {
 
     fn read(text: &str) -> Result<Document<f64>> {
         OffImporter.read(text.as_bytes(), &ImportContext::default())
+    }
+
+    /// A header may claim any number it likes, and reserving that number killed
+    /// the process. `Vec::with_capacity` does not return an error when it
+    /// cannot allocate -- it calls `abort`, which `catch_unwind` cannot
+    /// intercept, so the guard in `iron-ffi` that stops a panic reaching C did
+    /// not help either. A host opening an untrusted model simply vanished.
+    ///
+    /// Measured before the fix, from a nineteen-byte file:
+    /// `memory allocation of 96000000000 bytes failed`.
+    #[test]
+    fn a_declared_count_no_file_could_hold_is_refused_not_reserved() {
+        let error = read("OFF
+4000000000 0 0
+")
+            .expect_err("a 19-byte file claiming four billion vertices was accepted");
+        assert!(!format!("{error}").is_empty());
     }
 
     #[test]

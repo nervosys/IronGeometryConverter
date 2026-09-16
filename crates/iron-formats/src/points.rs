@@ -302,10 +302,16 @@ impl Importer for PcdImporter {
             ));
         };
 
-        let mut positions = Vec::with_capacity(declared_points);
+        // A point needs a line, so the file cannot hold more points than it has
+        // lines left, whatever POINTS says.
+        let mut positions = Vec::with_capacity(crate::format::reserve_for(
+            declared_points,
+            text.lines().count().saturating_sub(data_line),
+        ));
         let mut intensity = Vec::new();
         let intensity_column = column("intensity");
 
+        let mut rows = 0usize;
         for (offset, line) in text.lines().skip(data_line).enumerate() {
             let values: Vec<&str> = line.split_whitespace().collect();
             if values.is_empty() {
@@ -324,6 +330,9 @@ impl Importer for PcdImporter {
             }
             let number = |i: usize| values[i].parse::<f64>().unwrap_or(f64::NAN);
             let p = Vec3::new(number(xi), number(yi), number(zi));
+            // Counted whether or not the point survives: a dropped invalid
+            // return is still a row the file delivered.
+            rows += 1;
             // PCD marks invalid returns with NaN, which is meaningful rather
             // than corrupt: those samples are dropped rather than rejected.
             if !p.is_finite() {
@@ -333,6 +342,26 @@ impl Importer for PcdImporter {
             if let Some(i) = intensity_column {
                 intensity.push(number(i));
             }
+        }
+
+        // The header's own claim, checked against what the body actually held.
+        // Binary STL has always done this; PCD did not, and the gap was hidden
+        // behind an allocation that aborted before anything could notice it. A
+        // file declaring four billion points and carrying none parsed cleanly
+        // as an empty cloud -- the silently-wrong answer this engine refuses
+        // everywhere else.
+        // Rows delivered, not points kept. A PCD may legitimately yield fewer
+        // points than it declares -- an invalid return is marked with NaN and
+        // dropped, which is meaningful data rather than corruption -- so the
+        // count that must agree is how many rows the body actually carried.
+        if rows != declared_points {
+            return Err(IronError::parse(
+                "pcd",
+                Location::Line(data_line + 1),
+                format!(
+                    "the header declares {declared_points} points, but the body carries {rows} rows"
+                ),
+            ));
         }
 
         let mut cloud = PointCloud::from_points(positions).with_name(context.object_name());
@@ -480,6 +509,39 @@ mod tests {
         let bytes = XyzExporter.write(&doc, &ExportContext::default()).unwrap();
         let back = read_xyz(&String::from_utf8_lossy(&bytes)).unwrap();
         assert_eq!(back.clouds[0].positions, doc.clouds[0].positions);
+    }
+
+    #[test]
+    /// The same attack `off.rs` documents, reached through POINTS: a 150-byte
+    /// file aborted the process with a 96 GB allocation request.
+    ///
+    /// Fixing that exposed a second defect underneath. With the reservation
+    /// bounded, the file was *accepted* as a valid empty cloud, because nothing
+    /// compared the header's claim against the body. The abort had been hiding
+    /// a silently wrong answer.
+    ///
+    /// The count that must agree is rows delivered, not points kept: an invalid
+    /// return is marked NaN and dropped on purpose, so a good file may yield
+    /// fewer points than it declares.
+    #[test]
+    fn a_pcd_declaring_more_points_than_it_carries_is_refused() {
+        let text = "# .PCD v0.7
+VERSION 0.7
+FIELDS x y z
+SIZE 4 4 4
+                    TYPE F F F
+COUNT 1 1 1
+WIDTH 4000000000
+HEIGHT 1
+                    POINTS 4000000000
+DATA ascii
+";
+        let error = PcdImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .expect_err("a 150-byte file claiming four billion points was accepted");
+        let said = format!("{error}");
+        assert!(said.contains("4000000000"), "{said}");
+        assert!(said.contains("rows"), "{said}");
     }
 
     #[test]

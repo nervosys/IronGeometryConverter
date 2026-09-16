@@ -332,7 +332,20 @@ impl Importer for PlyImporter {
                                     c
                                 }
                             };
-                            let mut values = Vec::with_capacity(count);
+                            // A list length is read from the row itself and is
+                            // as attacker-controlled as any header field. Each
+                            // value needs a token or a fixed number of bytes,
+                            // so the rest of the input bounds it.
+                            let remaining = match header.encoding {
+                                Encoding::Ascii => {
+                                    ascii_tokens.len().saturating_sub(ascii_at)
+                                }
+                                _ => bytes.len().saturating_sub(cursor)
+                                    / property.kind.size().max(1),
+                            };
+                            let mut values = Vec::with_capacity(
+                                crate::format::reserve_for(count, remaining),
+                            );
                             for _ in 0..count {
                                 values.push(match header.encoding {
                                     Encoding::Ascii => next_ascii(

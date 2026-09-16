@@ -55,6 +55,28 @@ pub enum Format {
     Igx,
 }
 
+/// A capacity to reserve for a count a file declared about itself.
+///
+/// Never reserve what a header claims; reserve the smaller of what it claims
+/// and what the remaining input could possibly hold. A count is attacker
+/// controlled in every format here, and `Vec::with_capacity` on a wild one does
+/// not return an error — Rust's allocation failure path calls `abort`, which
+/// `catch_unwind` cannot intercept. The guard in `iron-ffi` that stops a panic
+/// crossing into C is no help against it, so a host loading an untrusted model
+/// simply disappears.
+///
+/// Measured before this existed: a 17-byte OFF file declaring four billion
+/// vertices, and a 150-byte PCD declaring four billion points, both killed the
+/// process with `memory allocation of 96000000000 bytes failed`.
+///
+/// `available` is however many units the rest of the input could yield — tokens
+/// divided by the minimum per item, bytes divided by the stride, lines. It does
+/// not have to be tight. It has to be finite and derived from the input rather
+/// than from the file's own claim about itself.
+pub fn reserve_for(declared: usize, available: usize) -> usize {
+declared.min(available)
+}
+
 impl Format {
     /// Every format, for listings and for the ontology's enumeration.
     pub const ALL: &'static [Format] = &[
@@ -74,7 +96,8 @@ impl Format {
         Format::Igx,
     ];
 
-    /// A short, stable name, used by the CLI and the agent interface.
+
+/// A short, stable name, used by the CLI and the agent interface.
     pub fn name(self) -> &'static str {
         match self {
             Self::StlAscii => "stl-ascii",
