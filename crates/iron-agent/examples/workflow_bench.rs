@@ -22,8 +22,14 @@
 //! each stage declares the complexity it is *supposed* to have and the table
 //! checks the observed growth against that expectation. An `O(n log n)` stage
 //! whose per-element cost climbs is fine; a linear one that does the same is
-//! not. Without the declaration every stage looks superlinear, because cache
-//! misses grow with the working set no matter how good the algorithm is.
+//! not.
+//!
+//! A row above its allowance is a candidate and not a verdict. Each stage here
+//! is timed in its own block, so a busy patch on a shared machine can land
+//! entirely on one size and invent a ratio — this benchmark produced x2.91 and
+//! x6.30 for the same stage on identical code. `scaling_probe` is the companion
+//! that settles it: it interleaves the sizes and measures against a control
+//! that is known to be linear.
 //!
 //! Build in release. A debug build measures the borrow checker's bookkeeping:
 //!
@@ -55,14 +61,23 @@ enum Expected {
 
 impl Expected {
     /// How much per-element growth is acceptable between the smallest and
-    /// largest model before the stage deserves a second look.
+    /// largest model before the stage is worth a second look.
     ///
-    /// The allowance is generous on purpose. Between 4k and 200k triangles the
-    /// working set crosses out of L2 and the memory hierarchy alone costs a
-    /// factor of two; flagging that as an algorithmic problem would cry wolf on
-    /// every row.
+    /// The allowance used to be 2.5, on the reasoning that the working set
+    /// crosses out of cache between 4k and 200k triangles and the memory
+    /// hierarchy alone would cost a factor of two. That reasoning was wrong,
+    /// and `scaling_probe` measured it: a plain sum over the same faces grows
+    /// by x1.01. Sequential linear work on this data is flat, and an allowance
+    /// of 2.5 was hiding exactly what the table exists to find.
+    ///
+    /// 1.5 leaves room for run-to-run noise without concealing an effect. A row
+    /// that exceeds it is a *candidate*, not a verdict: this benchmark times
+    /// each stage in its own block, so a busy patch can land on one size and
+    /// invent a ratio. `scaling_probe` interleaves the sizes and compares
+    /// against the control, and that is what adjudicates.
     fn tolerance(self, smallest: usize, largest: usize) -> f64 {
-        let cache = 2.5;
+        // Measured, not assumed. See scaling_probe.
+        let cache = 1.5;
         match self {
             Expected::Linear => cache,
             Expected::LinearLog => {
@@ -316,7 +331,7 @@ fn scaling(results: &[Measurement], sizes: &[usize]) {
         let verdict = if growth <= allowed {
             "as declared"
         } else {
-            "ABOVE the allowance — worth a look"
+            "above the allowance — run scaling_probe to adjudicate"
         };
         println!(
             "   x{growth:.2} vs {} allowance x{allowed:.2}  {verdict}",
