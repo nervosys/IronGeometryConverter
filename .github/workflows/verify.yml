@@ -16,6 +16,14 @@
 #
 # See plugins/tests/README.md for what the stub harness covers and what it
 # explicitly does not.
+#
+# STATUS: this workflow has never completed a run. GitHub parsed it and expanded
+# the matrix into its three jobs, then declined to start any of them because the
+# account's Actions spending limit is exhausted. So the YAML is known good and
+# the steps are not: nothing here has been observed to pass. Treat it as
+# unverified until a run goes green, in keeping with the rule the rest of this
+# repository follows — "we did not check" and "we checked and it was fine" are
+# different facts.
 
 name: verify
 
