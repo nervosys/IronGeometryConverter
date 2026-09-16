@@ -49,6 +49,44 @@ use iron_geom::{Mesh, primitives};
 const ROUNDS: usize = 12;
 const SIZES: [usize; 3] = [4_000, 40_000, 200_000];
 
+/// What a stage's per-element cost is supposed to do as the mesh grows.
+///
+/// The control measures what *linear* work costs, which is the right baseline
+/// for a stage that walks its input once and no more. It is the wrong baseline
+/// for one that sorts: `Bvh::build` is `O(n log n)` by design, so it should
+/// exceed the control by about the log factor and that is not a defect.
+///
+/// An earlier version of this file compared everything against the control
+/// alone and duly reported the BVH as "above the control", which is true and
+/// says nothing. Declaring the expectation is what turns a number into a
+/// verdict.
+#[derive(Clone, Copy, PartialEq)]
+enum Expected {
+    Linear,
+    LinearLog,
+}
+
+impl Expected {
+    /// The growth this complexity predicts, over and above the control.
+    fn factor(self) -> f64 {
+        match self {
+            Expected::Linear => 1.0,
+            Expected::LinearLog => {
+                let largest = SIZES[SIZES.len() - 1] as f64;
+                let smallest = SIZES[0] as f64;
+                largest.ln() / smallest.ln()
+            }
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Expected::Linear => "O(n)",
+            Expected::LinearLog => "O(n log n)",
+        }
+    }
+}
+
 fn sphere_of(target: usize) -> Mesh<f64> {
     let rings = ((target as f64 / 4.0).sqrt().round() as usize).max(4);
     primitives::sphere_mesh::<f64>(1.0, rings * 2, rings)
@@ -58,7 +96,7 @@ fn sphere_of(target: usize) -> Mesh<f64> {
 fn probe(
     name: &str,
     meshes: &[Mesh<f64>],
-    control: Option<&[f64]>,
+    control: Option<(&[f64], Expected)>,
     mut run: impl FnMut(&Mesh<f64>),
 ) -> Vec<f64> {
     let mut best = vec![Duration::MAX; meshes.len()];
@@ -96,17 +134,23 @@ fn probe(
 
     match control {
         None => println!("   <- the control: this much growth is the cache"),
-        Some(baseline) => {
+        Some((baseline, expected)) => {
             let control_growth = baseline[baseline.len() - 1] / baseline[0];
-            let relative = growth / control_growth;
+            // What the stage is allowed: the cache, times whatever its own
+            // complexity predicts on top.
+            let allowed = control_growth * expected.factor();
+            let relative = growth / allowed;
             let verdict = if relative <= 1.3 {
-                "no worse than the control"
+                "as declared"
             } else if relative <= 2.0 {
-                "somewhat above the control"
+                "somewhat above"
             } else {
-                "WELL above the control — a real effect"
+                "WELL above — a real effect"
             };
-            println!("   {relative:.2}x the control  {verdict}");
+            println!(
+                "   {relative:.2}x the {} allowance  {verdict}",
+                expected.name()
+            );
         }
     }
 
@@ -125,6 +169,7 @@ fn main() {
     println!("   growth");
 
     // The control first: a plain sum over faces, touching the same buffers.
+    // It is also the run's own validity check -- see below.
     let control = probe("sum of areas", &meshes, None, |mesh| {
         let mut total = 0.0;
         for f in 0..mesh.num_faces() {
@@ -133,19 +178,52 @@ fn main() {
         std::hint::black_box(total);
     });
 
-    probe("element quality", &meshes, Some(&control), |mesh| {
+    // The control doubles as a check on the run itself. A sum over faces is
+    // flat by construction, so if *it* grows, the machine was busy enough to
+    // distort the measurement and nothing below can be trusted -- the ratios
+    // included, because they are ratios to a number that is itself wrong.
+    //
+    // Seen in practice: a run where the control read 4.5, 11.9 and 9.1 ns per
+    // triangle, growing x2.02 and not even monotonic, while a clean run of the
+    // same binary gave 2.4, 2.4, 2.4. `mass properties` read 1.34x its
+    // allowance in the contaminated run and 0.93x in the clean one.
+    //
+    // The direction of the failure is the part worth knowing. A contaminated
+    // control is *large*, every allowance is derived from it, so every stage
+    // looks comfortably within budget. A run at x3.49 reported all six stages
+    // at 0.38x to 0.59x of allowance -- uniformly excellent, and meaningless.
+    // A busy machine does not make defects look worse, it hides them.
+    let control_growth = control[control.len() - 1] / control[0];
+    if control_growth > 1.25 {
+        println!();
+        println!("   !! the control grew x{control_growth:.2}, and a sum over faces cannot.");
+        println!("   !! The machine was busy. Every row below is unusable, and note");
+        println!("   !! which way it fails: a slow control inflates each allowance, so");
+        println!("   !! a real defect reads as 'as declared'. Run it again when quiet.");
+        println!();
+    }
+
+    probe("element quality", &meshes, Some((&control, Expected::Linear)), |mesh| {
         iron_ops::quality_report(mesh, 0.3);
     });
 
-    probe("mass properties", &meshes, Some(&control), |mesh| {
+    probe("mass properties", &meshes, Some((&control, Expected::Linear)), |mesh| {
         let _ = iron_ops::mass_properties(mesh, 1.0);
     });
 
-    probe("topology", &meshes, Some(&control), |mesh| {
+    probe("topology", &meshes, Some((&control, Expected::Linear)), |mesh| {
         iron_geom::Adjacency::build(mesh);
     });
 
-    probe("repair", &meshes, Some(&control), |mesh| {
+    // `workflow_bench` flags this one now that its allowance is calibrated.
+    // It is the only stage here that is not meant to be linear: a tree build
+    // sorts, so its per-element cost should grow about like log n -- x1.47
+    // across this range -- on top of whatever the control shows.
+    probe("build BVH", &meshes, Some((&control, Expected::LinearLog)), |mesh| {
+        let _ = iron_ops::Bvh::build(mesh);
+    });
+
+    probe("repair", &meshes, Some((&control, Expected::Linear)), |mesh| {
         let mut m = mesh.clone();
         let _ = iron_ops::repair(&mut m, mesh.tolerance());
     });
@@ -162,10 +240,10 @@ fn main() {
     // vector, sort it, and walk the runs. Same grouping, one allocation, and a
     // linear cache-friendly pass instead of many scattered small ones.
     println!();
-    probe("adjacency (flat)", &meshes, Some(&control), |mesh| {
+    probe("adjacency (flat)", &meshes, Some((&control, Expected::Linear)), |mesh| {
         iron_geom::Adjacency::build(mesh);
     });
-    probe("edges by sorting", &meshes, Some(&control), |mesh| {
+    probe("edges by sorting", &meshes, Some((&control, Expected::Linear)), |mesh| {
         std::hint::black_box(group_edges_by_sorting(mesh));
     });
 
