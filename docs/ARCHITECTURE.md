@@ -162,6 +162,51 @@ them all, and visiting them all is exactly what a Laplacian does once per
 iteration inside an optimisation loop. This was found by the conformance
 campaign taking minutes instead of seconds.
 
+### What deriving it costs
+
+A design defended on correctness is easier to hold to when the bill is written
+down. Measured by `scaling_probe`, against a control that is unarguably linear
+in the faces, on runs whose control validated as flat:
+
+| | 4k tri | 40k tri | 200k tri | growth |
+|---|---|---|---|---|
+| sum of face areas (control) | 2.4 ns/tri | 2.4 | 2.4 | ×1.02 |
+| `Adjacency::build` | 171 ns/tri | 145 | 166 | ×0.97 |
+
+About 170 nanoseconds per triangle, flat — 33 milliseconds for a 200,000
+triangle mesh. That is the price of never holding a stale adjacency, and it is
+low enough that the question does not arise.
+
+It was not always. The structure previously held a `HashMap<Edge, Vec<EdgeUse>>`
+and two `Vec<u32>` per vertex, which is one heap allocation per edge and two per
+vertex — around half a million on that mesh. It cost 1,118 ns/tri and grew
+×3.15, and because `mass_properties`, `repair` and `volume` all build one, that
+growth was reaching most of the engine. Storing the three collections flat, as a
+sparse matrix stores its rows, made the build 6.7× faster and linear again.
+
+The lesson is narrower than "use flat arrays". The map was not the wrong data
+structure for the job it was asked to do; it was the wrong one for a job done
+once per operation on every triangle of a model. Nothing about that is visible
+by reading it, and it survived a long time in a codebase that is careful.
+
+### Measuring it honestly
+
+Two things about the measurement are worth repeating wherever performance is
+claimed here.
+
+Every figure above is the **fastest** of several interleaved runs, not the mean.
+Contention only ever adds time, so the minimum is the closest estimate of the
+work and the only figure stable on a shared machine.
+
+And the control is not decoration, it is the run's validity check. A sum over
+faces is flat by construction, so if it grows, the machine distorted the
+measurement. The direction of that failure is the counterintuitive part: a slow
+control *inflates* every allowance derived from it, so a contaminated run
+reports every stage as comfortably within budget. One measured here at ×3.49, on
+a machine at 100% CPU, rated all six stages between 0.38× and 0.59× of
+allowance — uniformly excellent, and meaningless. A busy machine does not make
+defects look worse. It hides them.
+
 ---
 
 ## Why streaming needs self-contained tiles
