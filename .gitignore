@@ -1,5 +1,8 @@
 target/
-Cargo.lock
+
+# Cargo.lock is committed, not ignored: this workspace ships a binary (`iron`)
+# and a cdylib, and for those the lockfile is what makes a build reproducible.
+# Libraries omit it so downstreams resolve freely; applications keep it.
 *.igx
 __pycache__/
 *.pyc
