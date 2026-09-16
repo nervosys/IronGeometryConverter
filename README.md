@@ -37,33 +37,31 @@ On a 200,000-triangle mesh, release build, twelve-core desktop. Every figure is
 the **fastest of interleaved runs**: contention only ever adds time, so the
 minimum is the closest estimate of the work itself.
 
-Two significant figures, and not by modesty. Measuring the same operation twice
-within one run gave 139 and 166 ns per triangle, so the precision here is around
-±20% and a third digit would be invented.
-
 | Stage | Cost | Scaling |
 |---|---|---|
-| sum of face areas *(the control)* | 2.4 ns/tri | ×1.02 |
-| element quality | 25 ns/tri | linear |
-| topology (`Adjacency::build`) | 140–170 ns/tri | ×0.97 |
-| mass properties | 160 ns/tri | ×0.83 |
-| repair | 790 ns/tri | ×1.19 |
+| sum of face areas *(the control)* | 2.4 ns/tri | ×1.12 |
+| element quality | 27 ns/tri | ×0.88 |
+| topology (`Adjacency::build`) | 144 ns/tri | ×0.98 |
+| mass properties | 167 ns/tri | ×0.97 |
+| BVH build | 621 ns/tri | ×1.78 — as `O(n log n)` declares |
+| repair | 716 ns/tri | ×1.12 |
 
 The control comes first on purpose: it says what linear work costs on this
-hardware, so the other rows mean something. `Bvh::build` is deliberately absent
-— it is the one stage here that is not meant to be linear, and no run measuring
-it has yet passed the validity check below. Its growth matched what `O(n log n)`
-predicts to within 7% on a run that did not, which is suggestive and not a
-number to publish.
+hardware, so the other rows mean something. Everything except the BVH is meant
+to be linear and measures that way. The BVH sorts, so it is allowed the log
+factor — ×1.47 across this range — and comes in at 1.08× that allowance.
 
 Encoding costs, from `workflow_bench` rather than the controlled probe, so read
 them as indicative:
 
 | | Cost |
 |---|---|
-| surface samples | 37 ns/sample, flat in mesh size |
 | signed-distance grid | ~5,400 ns/cell, flat in resolution |
-| ...truncated to a band | ~1,650 ns/cell — **3.3× faster** |
+| ...truncated to a band | ~1,700 ns/cell |
+
+Truncation helps more the larger the model, because the cells it skips are the
+ones that became expensive: **2.1× faster on a 4k-triangle mesh, 3.6× at 40k,
+5.6× at 200k**. Growth across that range falls from ×8.9 to ×3.4.
 
 Two recent changes, each verified to produce byte-identical output:
 
@@ -74,7 +72,7 @@ Two recent changes, each verified to produce byte-identical output:
 - **Flat adjacency storage.** Connectivity was held in a `HashMap<Edge,
   Vec<EdgeUse>>` plus two `Vec`s per vertex: half a million small allocations on
   the mesh above. Stored flat, the build is **6.7× faster and linear again**,
-  carrying topology 12.3×, mass properties 5.8× and repair 4.5× with it.
+  carrying topology, mass properties and repair with it.
 
 ### Reproducing these, and reading them honestly
 
@@ -90,17 +88,28 @@ absolute the machine can distort into a ratio it mostly cannot.
 
 It also lets a run **invalidate itself**. A sum over faces is flat by
 construction, so if the control grows, the measurement is contaminated and the
-probe says so and stops you using it.
+probe says so. Of three consecutive attempts that produced this table, one was
+rejected that way and two passed.
 
 The direction of that failure is worth knowing, because it is the opposite of
 the instinct. A slow control *inflates* every allowance derived from it, so a
 contaminated run reports every stage as comfortably within budget. One measured
-here at ×3.49, on a machine at 100% CPU, rated all six stages between 0.38× and
-0.59× of allowance: uniformly excellent, and meaningless. **A busy machine does
-not make defects look worse. It hides them.**
+at ×3.49, on a machine at 100% CPU, rated all six stages between 0.38× and 0.59×
+of allowance: uniformly excellent, and meaningless. **A busy machine does not
+make defects look worse. It hides them.**
 
-The table above is from runs whose control held at 2.4 ns per triangle across
-all three sizes. An attempt to refresh it was refused by that check.
+Two limits on the method, both observed rather than assumed:
+
+- *Within* a validated run the instrument is good to about 1%: `topology` and
+  `adjacency` measure the same work by different routes and agreed to 0.7%.
+  *Between* runs the absolutes move far more — the control has read 2.4 and 4.1
+  ns per triangle on the same binary — so figures from different runs should
+  never be compared directly.
+- The control does not correct for load uniformly. Rescaling a busier run by the
+  control's ratio predicts `element quality` almost exactly (26.7 against 27.0)
+  and misses `adjacency` badly (83.8 against 143.8). Allocation-bound and
+  compute-bound stages degrade differently under contention, and one control
+  cannot stand in for both.
 
 ## The five claims, and what backs each
 
