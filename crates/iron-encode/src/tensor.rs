@@ -134,10 +134,6 @@ impl Tensor {
         Self::new(name, shape, dtype, data)
     }
 
-    pub fn element_count(&self) -> usize {
-        self.data.len()
-    }
-
     /// The size of the array body, excluding the header.
     pub fn byte_len(&self) -> usize {
         self.data.len() * self.dtype.width()

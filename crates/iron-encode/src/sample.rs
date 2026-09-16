@@ -456,6 +456,40 @@ mod tests {
     }
 
     #[test]
+    fn samples_convert_into_a_cloud_the_rest_of_the_engine_accepts() {
+        // `to_point_cloud` is the bridge from an encoding back into the ordinary
+        // geometry operations, several of which take a `PointCloud` and nothing
+        // else. Untested, it was a public method nobody had ever called.
+        let mesh = cube();
+        let samples = sample_surface(&mesh, 300, 12).unwrap();
+        let cloud = samples.to_point_cloud();
+
+        assert_eq!(cloud.len(), samples.len());
+        for (a, b) in cloud.positions.iter().zip(&samples.positions) {
+            assert_eq!(a, b);
+        }
+
+        // And it is genuinely usable downstream, by an operation that takes a
+        // cloud and nothing else.
+        let here = iron_ops::chamfer_distance(&mesh, &cloud).unwrap();
+
+        let mut moved = mesh.clone();
+        for p in &mut moved.positions {
+            *p += Vec3::new(2.0, 0.0, 0.0);
+        }
+        let far = iron_ops::chamfer_distance(&moved, &cloud).unwrap();
+        assert!(far > here * 50.0, "the loss did not discriminate: {here} vs {far}");
+
+        // Note what `here` is *not*: zero. These samples came off this very
+        // mesh, and it still scores about 0.03, because `chamfer_distance`
+        // measures its mesh-to-cloud half at the vertices — and a cube's
+        // corners are the points furthest from any sample spread over its
+        // faces. The same bias `crate::loss` measures head-on, seen from the
+        // other side. `sampled_chamfer` on this data scores near zero.
+        assert!(here > 1e-3, "expected the vertex-measured half to be visible");
+    }
+
+    #[test]
     fn zero_samples_is_refused_with_a_reason() {
         let err = sample_surface(&cube(), 0, 0).unwrap_err();
         assert!(err.is_caller_correctable());

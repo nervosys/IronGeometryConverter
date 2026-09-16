@@ -770,7 +770,7 @@ impl World for GeometryWorld {
                     }
                 } else {
                     let grid =
-                        match iron_encode::occupancy_grid(mesh, spec, &normalization, &field) {
+                        match iron_encode::occupancy_grid(spec, &normalization, &field) {
                             Ok(g) => g,
                             Err(e) => return encoding_outcome(e),
                         };

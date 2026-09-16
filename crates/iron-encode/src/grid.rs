@@ -219,19 +219,25 @@ pub fn sdf_grid<S: Scalar>(
     Ok(Grid { spec, field: Field::SignedDistance, normalization: *normalization, values })
 }
 
-/// Sample the occupancy of `mesh` on a regular grid: `1.0` inside, `0.0` outside.
+/// Sample occupancy on a regular grid: `1.0` inside the surface, `0.0` outside.
 ///
 /// `f64` deliberately, and not generic over `S`. See the module documentation:
 /// occupancy has a zero derivative almost everywhere, so a type that could
 /// carry a gradient would be advertising one that does not exist.
-pub fn occupancy_grid<S: Scalar>(
-    mesh: &Mesh<S>,
+///
+/// Takes no mesh, unlike [`sdf_grid`], and the asymmetry is worth leaving
+/// visible. Every cell's value comes from which side of the surface it is on,
+/// which `field` already knows; there is no magnitude to recompute and so
+/// nothing for the mesh to contribute. An earlier version accepted one for
+/// symmetry and ignored it, which meant a caller could pass a mesh and a field
+/// built from *different* geometry and get an answer that silently reflected
+/// only the field.
+pub fn occupancy_grid(
     spec: GridSpec,
     normalization: &Normalization,
     field: &SignedDistance,
 ) -> Result<Grid<f64>> {
     spec.validate()?;
-    let _ = mesh;
 
     let values = cell_centers(&spec)
         .into_iter()
@@ -369,7 +375,7 @@ mod tests {
         let spec = GridSpec::new(12).with_half_extent(1.6);
 
         let sdf = sdf_grid(&mesh, spec, &n, &f).unwrap();
-        let occ = occupancy_grid(&mesh, spec, &n, &f).unwrap();
+        let occ = occupancy_grid(spec, &n, &f).unwrap();
 
         assert_eq!(sdf.len(), occ.len());
         for (d, o) in sdf.values.iter().zip(&occ.values) {
@@ -387,7 +393,7 @@ mod tests {
         let f = SignedDistance::build(&mesh).unwrap();
 
         let spec = GridSpec::new(32);
-        let occ = occupancy_grid(&mesh, spec, &n, &f).unwrap();
+        let occ = occupancy_grid(spec, &n, &f).unwrap();
         let filled = occ.values.iter().sum::<f64>() / occ.len() as f64;
 
         let expected = (4.0 / 3.0 * std::f64::consts::PI) / 8.0;
