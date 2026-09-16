@@ -6,7 +6,7 @@ use iron_formats::postprocess::{Pipeline, Step};
 use iron_formats::{ImportContext, Registry};
 use iron_geom::{Adjacency, Document, GeometryRef, Mesh, primitives};
 use iron_ontology::{Action, Instance, Observation, Ontology, Outcome, Value, World};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 /// How many undo levels to keep.
 ///
@@ -23,8 +23,20 @@ pub struct GeometryWorld {
     registry: Registry,
     undo_stack: Vec<Document<f64>>,
     redo_stack: Vec<Document<f64>>,
-    /// Directory that relative paths resolve against.
+    /// Directory that paths resolve against, and — unless
+    /// [`allow_paths_outside_working_dir`](Self::allow_paths_outside_working_dir)
+    /// is set — the boundary they may not leave.
     pub working_dir: Option<PathBuf>,
+    /// Whether a path may resolve outside [`working_dir`](Self::working_dir).
+    ///
+    /// Off by default, because the containment is the whole reason an operator
+    /// sets a working directory. `Path::join` does not provide it on its own:
+    /// handed an absolute path it discards the base entirely, so `working_dir`
+    /// would read as a jail while being only a default.
+    ///
+    /// Set it when the caller genuinely means to write wherever it is told —
+    /// a local CLI run, say, where the filesystem is already the user's own.
+    pub allow_paths_outside_working_dir: bool,
     /// Whether file operations are permitted at all.
     ///
     /// Off by default in a sandbox: an agent driving this world over a network
@@ -48,6 +60,7 @@ impl GeometryWorld {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             working_dir: None,
+            allow_paths_outside_working_dir: false,
             allow_file_access: true,
         }
     }
@@ -90,11 +103,58 @@ impl GeometryWorld {
         self.redo_stack.clear();
     }
 
-    fn resolve_path(&self, path: &str) -> PathBuf {
-        match &self.working_dir {
-            Some(dir) => dir.join(path),
-            None => PathBuf::from(path),
+    /// Turn a caller-supplied path into one this world is willing to touch.
+    ///
+    /// With a `working_dir` set, this is containment rather than convenience.
+    /// It cannot be done with `join` alone, for two reasons that are easy to
+    /// miss: `Path::join` **discards the base entirely** when the argument is
+    /// absolute, and it does nothing about `..`, so `join` would happily hand
+    /// back a path above the directory it was supposed to resolve within.
+    ///
+    /// The normalisation is lexical, not `canonicalize`, because most of these
+    /// paths are being *written* and so do not exist yet — `canonicalize` would
+    /// fail on exactly the case that matters. Lexical resolution is the right
+    /// tool for a path with no file behind it, and its known gap is symlinks:
+    /// a link already inside the working directory can still point outside it.
+    /// Containment here is against a caller naming a path, not against an
+    /// attacker who can already create links in the operator's directory.
+    fn resolve_path(&self, path: &str) -> Result<PathBuf, String> {
+        let Some(dir) = &self.working_dir else {
+            return Ok(PathBuf::from(path));
+        };
+        if self.allow_paths_outside_working_dir {
+            return Ok(dir.join(path));
         }
+
+        let candidate = Path::new(path);
+        let mut resolved = PathBuf::new();
+        for component in candidate.components() {
+            match component {
+                Component::Normal(part) => resolved.push(part),
+                // `./x` means `x`.
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    // `pop` returning false means there is nothing left to
+                    // climb out of, so this `..` would leave the directory.
+                    if !resolved.pop() {
+                        return Err(format!(
+                            "`{path}` climbs above the working directory; \
+                             paths must stay inside it"
+                        ));
+                    }
+                }
+                // A root or a drive prefix is what makes `join` throw the base
+                // away. Refuse it by name, so the caller is told what happened
+                // rather than quietly written somewhere else.
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(format!(
+                        "`{path}` is absolute; paths are resolved inside the \
+                         working directory"
+                    ));
+                }
+            }
+        }
+        Ok(dir.join(resolved))
     }
 
     fn mesh_id(&self, raw: i64) -> Option<EntityId> {
@@ -380,7 +440,10 @@ impl World for GeometryWorld {
                 let Some(path) = action.text(&def, "path") else {
                     return Outcome::refused("no path given");
                 };
-                let path = self.resolve_path(path);
+                let path = match self.resolve_path(path) {
+                    Ok(resolved) => resolved,
+                    Err(refusal) => return Outcome::refused(refusal),
+                };
                 // Read from the action itself rather than through the declared
                 // default: an assumption the caller did not make must not
                 // override a unit the file states for itself.
@@ -461,7 +524,10 @@ impl World for GeometryWorld {
                 let Some(path) = action.text(&def, "path") else {
                     return Outcome::refused("no path given");
                 };
-                let path = self.resolve_path(path);
+                let path = match self.resolve_path(path) {
+                    Ok(resolved) => resolved,
+                    Err(refusal) => return Outcome::refused(refusal),
+                };
                 let extension = path
                     .extension()
                     .and_then(|e| e.to_str())
@@ -697,7 +763,10 @@ impl World for GeometryWorld {
                 let Some(directory) = action.text(&def, "directory") else {
                     return Outcome::refused("no directory given");
                 };
-                let directory = self.resolve_path(directory);
+                let directory = match self.resolve_path(directory) {
+                    Ok(resolved) => resolved,
+                    Err(refusal) => return Outcome::refused(refusal),
+                };
                 let count = action.int(&def, "count").unwrap_or(0).max(0) as usize;
                 let seed = action.int(&def, "seed").unwrap_or(0).max(0) as u64;
                 let frame = canonical_frame(action.text(&def, "frame").unwrap_or("unit_cube"));
@@ -737,7 +806,10 @@ impl World for GeometryWorld {
                 let Some(directory) = action.text(&def, "directory") else {
                     return Outcome::refused("no directory given");
                 };
-                let directory = self.resolve_path(directory);
+                let directory = match self.resolve_path(directory) {
+                    Ok(resolved) => resolved,
+                    Err(refusal) => return Outcome::refused(refusal),
+                };
                 let resolution = action.int(&def, "resolution").unwrap_or(64).max(0) as usize;
                 let margin = action
                     .float(&def, "margin")
@@ -1050,7 +1122,10 @@ impl World for GeometryWorld {
                 let Some(path) = action.text(&def, "path") else {
                     return Outcome::refused("no path given");
                 };
-                let path = self.resolve_path(path);
+                let path = match self.resolve_path(path) {
+                    Ok(resolved) => resolved,
+                    Err(refusal) => return Outcome::refused(refusal),
+                };
                 let faces = action.int(&def, "faces_per_tile").unwrap_or(8192).max(1) as usize;
 
                 let exporter = iron_formats::igx::IgxExporter {
@@ -1559,6 +1634,75 @@ mod tests {
 
         let outcome = world.perform(&Action::new("export").with("path", Value::Text("x.stl".into())));
         assert!(outcome.message().contains("add_primitive"), "{}", outcome.message());
+    }
+
+    /// `working_dir` used to be `dir.join(path)`, which reads as containment and
+    /// is not: `join` discards the base outright when handed an absolute path,
+    /// so an agent could name any file on the machine and be written there.
+    #[test]
+    fn an_absolute_path_does_not_escape_the_working_directory() {
+        let mut world = world_with_a_box();
+        world.working_dir = Some(PathBuf::from("/srv/models"));
+
+        let escape = if cfg!(windows) { "C:\\Windows\\System32\\x.stl" } else { "/etc/x.stl" };
+        let outcome = world.perform(&Action::new("export").with("path", Value::Text(escape.into())));
+
+        assert!(!outcome.is_ok(), "an absolute path was accepted: {}", outcome.message());
+        assert!(outcome.message().contains("absolute"), "{}", outcome.message());
+    }
+
+    /// The other half of the same hole: `join` does nothing about `..`, so a
+    /// relative path could climb out of the directory it was resolved against.
+    #[test]
+    fn a_relative_path_cannot_climb_out_of_the_working_directory() {
+        let mut world = world_with_a_box();
+        world.working_dir = Some(PathBuf::from("/srv/models"));
+
+        let outcome = world.perform(
+            &Action::new("export").with("path", Value::Text("../../etc/x.stl".into())),
+        );
+
+        assert!(!outcome.is_ok(), "a climbing path was accepted: {}", outcome.message());
+        assert!(outcome.message().contains("climbs"), "{}", outcome.message());
+    }
+
+    /// Containment must not cost the ordinary case. `a/./b` and a plain name
+    /// both resolve, and they resolve *under* the working directory.
+    #[test]
+    fn an_ordinary_relative_path_still_resolves_under_the_working_directory() {
+        let mut world = world_with_a_box();
+        world.working_dir = Some(PathBuf::from("/srv/models"));
+
+        assert_eq!(
+            world.resolve_path("out/./x.stl").unwrap(),
+            PathBuf::from("/srv/models").join("out").join("x.stl")
+        );
+        // Climbing is fine as long as it stays inside.
+        assert_eq!(
+            world.resolve_path("out/../x.stl").unwrap(),
+            PathBuf::from("/srv/models").join("x.stl")
+        );
+    }
+
+    /// The escape hatch, for a caller that means it — a local CLI run, where
+    /// the filesystem is already the user's own.
+    #[test]
+    fn the_boundary_can_be_opted_out_of_explicitly() {
+        let mut world = world_with_a_box();
+        world.working_dir = Some(PathBuf::from("/srv/models"));
+        world.allow_paths_outside_working_dir = true;
+
+        let absolute = if cfg!(windows) { "C:\\tmp\\x.stl" } else { "/tmp/x.stl" };
+        assert_eq!(world.resolve_path(absolute).unwrap(), PathBuf::from(absolute));
+    }
+
+    /// With no working directory there is no boundary to enforce, and a caller
+    /// that set none has asked for the path it gave.
+    #[test]
+    fn without_a_working_directory_a_path_is_passed_through() {
+        let world = world_with_a_box();
+        assert!(world.working_dir.is_none());
+        assert_eq!(world.resolve_path("out/x.stl").unwrap(), PathBuf::from("out/x.stl"));
     }
 
     #[test]

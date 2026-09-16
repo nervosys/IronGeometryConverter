@@ -290,8 +290,8 @@ impl<S: Scalar> Mat4<S> {
 
     pub fn transform_vec4(&self, v: Vec4<S>) -> Vec4<S> {
         let mut out = [S::ZERO; 4];
-        for row in 0..4 {
-            out[row] = (0..4).map(|col| self.at(row, col) * v.c[col]).sum();
+        for (row, slot) in out.iter_mut().enumerate() {
+            *slot = (0..4).map(|col| self.at(row, col) * v.c[col]).sum();
         }
         Vec4 { c: out }
     }

@@ -282,9 +282,9 @@ pub fn estimate_normals<S: Scalar>(cloud: &mut PointCloud<S>, radius: f64, min_n
             let mut cov = [[0.0f64; 3]; 3];
             for j in &neighbors {
                 let d = cloud.positions[*j].to_f64() - mean;
-                for r in 0..3 {
-                    for c in 0..3 {
-                        cov[r][c] += d.c[r] * d.c[c];
+                for (r, row) in cov.iter_mut().enumerate() {
+                    for (c, entry) in row.iter_mut().enumerate() {
+                        *entry += d.c[r] * d.c[c];
                     }
                 }
             }

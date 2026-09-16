@@ -1,3 +1,8 @@
+// Every unsafe block in IronGeometry lives in `iron-ffi`, where the C ABI
+// requires it. This makes that confinement a compiler guarantee rather than an
+// observation that holds until someone adds a block here.
+#![forbid(unsafe_code)]
+
 //! # iron-core
 //!
 //! Identity, units, tolerances and linear algebra for IronGeometry.

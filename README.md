@@ -440,6 +440,9 @@ to learn and neither is obvious:
 - [Plugins](docs/PLUGINS.md) — building and installing each integration
 - [Plugin tests](plugins/tests/README.md) — how the integrations are verified
   without their hosts, and what that cannot catch
+- [Security audit](docs/SECURITY-AUDIT.md) — the threat model, what was found,
+  and the three findings still open
+- [Security policy](SECURITY.md) — how to report a vulnerability
 
 ## Lineage
 

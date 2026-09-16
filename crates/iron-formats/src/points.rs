@@ -511,7 +511,6 @@ mod tests {
         assert_eq!(back.clouds[0].positions, doc.clouds[0].positions);
     }
 
-    #[test]
     /// The same attack `off.rs` documents, reached through POINTS: a 150-byte
     /// file aborted the process with a 96 GB allocation request.
     ///
@@ -525,17 +524,9 @@ mod tests {
     /// fewer points than it declares.
     #[test]
     fn a_pcd_declaring_more_points_than_it_carries_is_refused() {
-        let text = "# .PCD v0.7
-VERSION 0.7
-FIELDS x y z
-SIZE 4 4 4
-                    TYPE F F F
-COUNT 1 1 1
-WIDTH 4000000000
-HEIGHT 1
-                    POINTS 4000000000
-DATA ascii
-";
+        let text = "# .PCD v0.7\nVERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\n\
+                    TYPE F F F\nCOUNT 1 1 1\nWIDTH 4000000000\nHEIGHT 1\n\
+                    POINTS 4000000000\nDATA ascii\n";
         let error = PcdImporter
             .read(text.as_bytes(), &ImportContext::default())
             .expect_err("a 150-byte file claiming four billion points was accepted");
