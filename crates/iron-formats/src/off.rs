@@ -160,15 +160,26 @@ fn infer_vertex_extras(
     }
     let remaining = tokens.len().saturating_sub(at);
     // Each face contributes at least 4 tokens (a count and three corners).
-    let minimum_faces = face_count * 4;
-    if remaining < minimum_faces + vertex_count * 3 {
+    //
+    // Saturating, not plain arithmetic: both counts come from the header and
+    // are as attacker-controlled as any other field, so `face_count * 4`
+    // overflows on a large enough claim. With overflow checks on that is a
+    // panic, and without them it is worse — the product wraps to something
+    // small, the `remaining <` guard below passes when it should not, and the
+    // subtraction after it wraps in turn. Saturating at `usize::MAX` keeps the
+    // guard doing what it reads as doing: a claim too large to be satisfied
+    // fails it rather than sailing through it.
+    let minimum_faces = face_count.saturating_mul(4);
+    let vertex_tokens = vertex_count.saturating_mul(3);
+    let needed = minimum_faces.saturating_add(vertex_tokens);
+    if remaining < needed {
         return 0;
     }
     // Only trust the inference when it divides exactly and is a plausible width:
     // 3 for normals, 3 or 4 for colour.
-    let spare = remaining - minimum_faces - vertex_count * 3;
+    let spare = remaining - needed;
     let per_vertex = spare / vertex_count;
-    if per_vertex * vertex_count == spare && (1..=4).contains(&per_vertex) {
+    if per_vertex.saturating_mul(vertex_count) == spare && (1..=4).contains(&per_vertex) {
         per_vertex
     } else {
         0
@@ -243,6 +254,39 @@ mod tests {
 ")
             .expect_err("a 19-byte file claiming four billion vertices was accepted");
         assert!(!format!("{error}").is_empty());
+    }
+
+    /// The counts above are refused before anything is reserved, but they still
+    /// reach `infer_vertex_extras`, which multiplied them. Found by the fuzz
+    /// target in `fuzz/` after the reservation bomb was fixed:
+    ///
+    /// ```text
+    /// panicked at off.rs:164: attempt to multiply with overflow
+    /// ```
+    ///
+    /// The panic is the *lucky* outcome, and only happens where overflow checks
+    /// are on. Without them the product wraps to something small, the guard
+    /// that is supposed to reject an impossible claim passes instead, and the
+    /// subtraction after it wraps too. A bounds check that computes its bound
+    /// by wrapping is not a bounds check.
+    #[test]
+    fn header_counts_too_large_to_multiply_do_not_overflow_the_inference() {
+        // Large enough that `face_count * 4` leaves `usize`.
+        let huge = usize::MAX / 2;
+        let tokens: Vec<(usize, &str)> = vec![(1, "0.0"); 64];
+
+        assert_eq!(super::infer_vertex_extras(&tokens, 0, huge, huge), 0);
+        assert_eq!(super::infer_vertex_extras(&tokens, 0, 1, usize::MAX), 0);
+        assert_eq!(super::infer_vertex_extras(&tokens, 0, usize::MAX, 1), 0);
+    }
+
+    /// The inference still has to work, or the guard above would be satisfied by
+    /// returning 0 for everything.
+    #[test]
+    fn a_plausible_extra_width_is_still_inferred() {
+        // 2 vertices, 0 faces, 3 position tokens + 3 extra tokens each.
+        let tokens: Vec<(usize, &str)> = vec![(1, "0.0"); 12];
+        assert_eq!(super::infer_vertex_extras(&tokens, 0, 2, 0), 3);
     }
 
     #[test]

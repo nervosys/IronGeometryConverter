@@ -104,13 +104,13 @@ fn probe(
     // A warm-up round, discarded: the first touch of each mesh pays for a cold
     // cache and would land entirely on the first size.
     for mesh in meshes {
-        std::hint::black_box(run(mesh));
+        run(mesh);
     }
 
     for _ in 0..ROUNDS {
         for (i, mesh) in meshes.iter().enumerate() {
             let started = Instant::now();
-            std::hint::black_box(run(mesh));
+            run(mesh);
             let elapsed = started.elapsed();
             if elapsed < best[i] {
                 best[i] = elapsed;

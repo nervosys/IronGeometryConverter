@@ -57,7 +57,10 @@ user's unsaved work.
 
 Fixed in `847d376`. `format::reserve_for(declared, available)` reserves the
 smaller of what the file claims and what the remaining input could hold. Binary
-STL had always done this; the fix is that check, named and applied uniformly.
+STL had always done this; the fix is that check, named and applied uniformly
+across `iron-formats` — which, as finding 8 shows, was not the same thing as
+applying it everywhere the defect existed.
+
 Fixing it exposed a second defect underneath: with the reservation bounded, the
 PCD bomb was *accepted* as a valid empty cloud, because nothing compared the
 header's claim to the body. It does now. Three regression tests carry the
@@ -171,38 +174,161 @@ ordinary paths still resolving under the base (including a `..` that stays
 inside), the opt-out working, and no working directory meaning no boundary to
 enforce.
 
-### 6. The lint gate is looser than it looks — open
+### 6. The lint gate was looser than it looked — fixed
 
-The project verifies with plain `cargo clippy`, which passes. Running it as
-`cargo clippy -- -D warnings` does not: several crates carry
-`needless_range_loop` and `assign_op_pattern` warnings that the default gate
-prints and moves past.
+The project verified with plain `cargo clippy`, which passed. Run as
+`cargo clippy --workspace --all-targets -- -D warnings` it did not: twenty-six
+warnings across `iron-ops`, `iron-formats`, `iron-agent` and two benchmark
+examples, all of them printed by the standing gate and walked past.
 
-None of these are security defects, and two were fixed in passing only because
-they were the first ones encountered. It is listed here because the *gate* is
-the control — a lint that warns and is ignored is not enforcing anything, and
-the difference only becomes visible when someone tightens it. Tightening it is a
-mechanical cleanup across the workspace and belongs in its own change, not in a
-security commit where it would bury the parts that matter.
+None were security defects, which is why this is a finding about the *gate*
+rather than about any of them. A lint that warns and is ignored enforces
+nothing, and the gap only becomes visible when somebody tightens it.
 
-### 7. Binary readers are not fuzzed — open
+`cargo clippy --all-targets -- -D warnings` now passes with nothing suppressed
+workspace-wide. Most were `cargo clippy --fix` applying its own suggestions;
+three were parentheses that `--fix` itself introduced. Two were judged rather
+than applied: `repair.rs` and `subdivide.rs` keep a range loop under a
+`#[allow(clippy::needless_range_loop)]` that says why in a comment — in both the
+index is the subject, addressing several containers and, in `subdivide`, one
+that has already grown past the range being walked. Silencing a lint with a
+written reason is a decision; silencing it to get quiet is not.
 
-glTF, STEP, DXF and IGX parse attacker-controlled binary and have no fuzz
-target. Finding 1 was found by reading, which is not a method that scales; a
-`cargo-fuzz` corpus over the four readers is the obvious next control, and the
-one most likely to find the next finding 1. Not started.
+One fix was more than cosmetic. Two benchmark examples wrapped a unit-returning
+call in `std::hint::black_box`, which reads as a guard against the optimiser and
+is not one — `black_box(())` hides nothing. The real guard was already inside
+each closure, on the value that matters. Given how much of this project's
+recent work rests on its benchmark numbers, a decorative `black_box` is worth
+removing rather than leaving to be trusted.
+
+### 7. Binary readers were not fuzzed — fixed
+
+glTF, STEP, DXF and IGX parse attacker-controlled binary and had no fuzz target.
+Finding 1 was found by reading, which is not a method that scales.
+
+`fuzz/` now carries two `cargo-fuzz` targets (nightly, libFuzzer, and on Windows
+AddressSanitizer by default):
+
+- **`read_detected`** — arbitrary bytes into `Registry::read`, which sniffs the
+  format and dispatches. The real front door, reachable by opening a file.
+- **`read_as_format`** — the format chosen from the input, calling
+  `Registry::read_as` and skipping detection. Without it a parser behind a
+  strict magic-number check is nearly unreachable by random input and the
+  fuzzer spends its budget guessing headers. It is not a synthetic entry point:
+  `read_as` is public, the CLI exposes it as a format override, and a user who
+  picks the wrong entry in an importer dialog lands there.
+
+Both cover all fourteen formats. The format list in `read_as_format` has no
+wildcard arm, so a format added to `Format` without a line there fails to
+compile rather than going quietly unfuzzed.
+
+The success condition is only that a call *returns*: an `Err` is correct, and
+the targets ignore which answer comes back. A panic, an abort, or a hang is the
+finding. `overflow-checks` is on despite the release profile, because a size
+computed by wrapping arithmetic is how a bounds check gets skipped, and a
+fuzzer that let it wrap silently would walk past the bug.
+
+**It found two bugs, the first in under three minutes.** See findings 8 and 9.
+That is the case for this control, made better than any argument could: the
+first thing anyone ever ran against these readers produced an uncatchable abort
+from twenty-six bytes, and the second run — after that fix — found an arithmetic
+overflow underneath it.
+
+Measured, after both fixes, with no panic, abort or hang in either:
+
+| Target | Executions | Duration |
+|---|---|---|
+| `read_detected` | 631,142 | 301 s |
+| `read_as_format` | 168,291 | 301 s |
+
+The second is four times slower per execution because it reaches parsers that
+detection would have turned away at the first byte — which is the reason it
+exists.
+
+What this does **not** amount to: a five-minute local run is a smoke test, not
+assurance. There is no seeded corpus, no continuous runs, no CI, and no coverage
+measurement. What can honestly be said is that the harness exists, runs, found
+two real defects immediately, and found nothing further in the time it was
+given — recorded with the actual run length rather than as "fuzzed".
+
+### 8. The IGX container had the same allocation bomb — fixed
+
+`IgxReader::open` read an eight-byte manifest length from the file and passed it
+to `vec![0u8; manifest_len]`. A twenty-six byte archive requested
+**0x3b00000000000000 bytes — about 4.2 exabytes** — and `vec!` aborts rather
+than returning an error when it cannot allocate, so this is the same
+uncatchable process death as finding 1, with the same reach: the CLI, the MCP
+server, the C ABI and all six plugin hosts.
+
+CWE-789 and CWE-400 again; ATT&CK T1204.002 into T1499.001 again.
+
+Why `847d376` missed it: that fix introduced `format::reserve_for` and applied
+it across `iron-formats`, and this reader is not in `iron-formats`. IGX is a
+container, so its parsing lives in `iron-store` and was never in the set being
+audited. A fix applied "uniformly" across a crate is uniform across that crate
+and nowhere else, which is a good argument for a tool that does not know where
+the crate boundaries are.
+
+Fixed with the same rule stated at the new site: a manifest cannot be longer
+than the bytes actually remaining in the file, so the bound comes from the input
+rather than from the file's assertion about itself. The `8 + 4 + 8` header
+arithmetic that appeared twice is now a named `HEADER_LEN`.
+
+The regression test carries the fuzzer's twenty-six bytes verbatim and the
+measured AddressSanitizer message, so the reason the check exists outlives this
+commit.
+
+### 9. An OFF header could overflow the arithmetic that bounds it — fixed
+
+Found by re-running the fuzzer after finding 8 was fixed, which is the argument
+for re-running it rather than ticking it off:
+
+```text
+panicked at off.rs:164: attempt to multiply with overflow
+```
+
+`infer_vertex_extras` works out whether each vertex row carries extra columns
+(normals, colour) by comparing token counts. Both counts come from the header,
+and it multiplied them: `face_count * 4`, `vertex_count * 3`.
+
+The panic is the *lucky* outcome, and only occurs where overflow checks are on —
+a debug build, or this fuzz profile, where they are deliberately enabled. In an
+ordinary release build the product wraps instead: `minimum_faces` becomes small,
+the `remaining < needed` guard that exists to reject an impossible claim passes,
+and the subtraction after it wraps in turn. **A bounds check that computes its
+bound by wrapping is not a bounds check.** The `(1..=4)` plausibility test
+downstream happens to contain the damage here, which makes this a latent defect
+rather than an exploitable one — but it is latent by luck, not by design.
+
+Now saturating throughout, so an impossible claim fails the guard rather than
+sailing through it. Two tests: one driving the counts past `usize::MAX / 2` in
+three combinations, and one checking the inference still returns 3 for a real
+file — otherwise the first test would be satisfied by a function that always
+returned zero.
+
+This is also the vindication of a decision made when writing the harness. Had
+the fuzz profile not turned `overflow-checks` on against the release default,
+this would have wrapped silently and the fuzzer would have walked straight past
+it.
 
 ## Framework summary
 
 | Framework | Status |
 |---|---|
 | CVE / RustSec | 0 advisories, 52 crates. Now enforced by `cargo deny`. |
-| MITRE ATT&CK | T1204.002 + T1499.001 closed (finding 1). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
+| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8 and 9). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
 | NIST FIPS | Not FIPS-validated and does not claim to be. The one cryptographic primitive is named, with its limits, in `SECURITY.md`. |
 | CMMC 2.0 | CM.L2-3.4.2, IR.L2-3.6.1 and AC.L1-3.1.1 / AC.L2-3.1.3 addressed. The access-control and audit families are largely N/A to a library with no users, sessions, or network surface — an integrator inherits them, they are not satisfied here. |
 
 ## What changed
 
+- `IgxReader::open` bounds its manifest reservation by the file, with a
+  regression test carrying the fuzzer's input (finding 8).
+- `off::infer_vertex_extras` is saturating, so a header count cannot wrap the
+  guard that is meant to reject it (finding 9).
+- `fuzz/` — two `cargo-fuzz` targets over all fourteen formats, and a README
+  covering the Windows ASan runtime that otherwise looks like a broken target.
+- `cargo clippy --all-targets -- -D warnings` passes workspace-wide.
 - `#![forbid(unsafe_code)]` on the ten non-FFI crates.
 - `GeometryWorld::resolve_path` contains paths within `working_dir`, with an
   explicit opt-out, and five tests holding the boundary.
@@ -213,8 +339,13 @@ one most likely to find the next finding 1. Not started.
 
 ## What did not, and why
 
-Findings 4, 6 and 7 are open. Four is a deliberate deferral with its reasoning
-recorded: the hash changes when a deployment actually carries the obligation,
-not on the chance that one might. Six is a cleanup that would drown a security
-commit. Seven is real work nobody has done yet, and is the most likely source of
-the next finding like the first one.
+Finding 4 is the only one left open, and it is a deliberate deferral with its
+reasoning recorded: the hash changes when a deployment actually carries the
+obligation, not on the chance that one might.
+
+What is genuinely unfinished is not a finding but a practice. The fuzz targets
+have been run for minutes, not hours, against no seeded corpus and with no
+coverage measurement, and nothing runs them but a person who remembers to. On
+the evidence of finding 8 — three minutes to the first uncatchable abort — that
+is where the next real defect is, and a control nobody runs is the same shape of
+problem as the lint gate in finding 6.

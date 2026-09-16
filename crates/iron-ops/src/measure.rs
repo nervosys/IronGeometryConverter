@@ -181,7 +181,7 @@ pub fn mass_properties_unchecked<S: Scalar>(mesh: &Mesh<S>, density: f64) -> Mas
         covariance = covariance + transformed.scaled(determinant);
     }
 
-    let volume = stable_sum(volume_terms.into_iter());
+    let volume = stable_sum(volume_terms);
     let moment: Vec3<S> = moment_terms.into_iter().sum();
 
     let centre = if volume.value().abs() > 1e-30 {

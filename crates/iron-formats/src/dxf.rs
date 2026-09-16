@@ -328,7 +328,7 @@ impl Exporter for DxfExporter {
         pair(9, "$INSUNITS");
         pair(
             70,
-            &match document.frame.unit {
+            match document.frame.unit {
                 LengthUnit::Inch => "1",
                 LengthUnit::Foot => "2",
                 LengthUnit::Millimetre => "4",
@@ -339,8 +339,7 @@ impl Exporter for DxfExporter {
                 LengthUnit::Mil => "9",
                 LengthUnit::Yard => "10",
                 _ => "0",
-            }
-            .to_string(),
+            },
         );
         pair(0, "ENDSEC");
 

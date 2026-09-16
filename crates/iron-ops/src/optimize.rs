@@ -655,7 +655,7 @@ mod tests {
         let mut state = 0xDEADBEEFu64;
         for p in &mut mesh.positions {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            *p = *p * (1.0 + ((state >> 33) as f64 / (1u64 << 31) as f64 - 1.0) * 0.08);
+            *p *= 1.0 + ((state >> 33) as f64 / (1u64 << 31) as f64 - 1.0) * 0.08;
         }
 
         let before = crate::smooth::laplacian_energy(&mesh);

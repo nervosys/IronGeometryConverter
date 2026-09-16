@@ -123,7 +123,7 @@ impl Format {
             .iter()
             .copied()
             .find(|f| f.name() == s)
-            .or_else(|| match s.as_str() {
+            .or(match s.as_str() {
                 // The bare names people actually type, resolving to the encoding
                 // each format is usually written in.
                 "stl" => Some(Self::StlBinary),

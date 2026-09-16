@@ -562,11 +562,11 @@ mod tests {
 
         let mut near = sphere.clone();
         for p in &mut near.positions {
-            *p = *p * 1.05;
+            *p *= 1.05;
         }
         let mut far = sphere.clone();
         for p in &mut far.positions {
-            *p = *p * 1.5;
+            *p *= 1.5;
         }
 
         let a = chamfer_distance(&near, &cloud).unwrap();
@@ -597,7 +597,7 @@ mod tests {
         // A sphere that is too large: the gradient should want to shrink it.
         let mut source = target.clone();
         for p in &mut source.positions {
-            *p = *p * 1.3;
+            *p *= 1.3;
         }
         let (mesh, params) = source.as_variables();
 

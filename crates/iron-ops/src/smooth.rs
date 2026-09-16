@@ -261,7 +261,7 @@ mod tests {
         for p in &mut mesh.positions {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let jitter = ((state >> 33) as f64 / (1u64 << 31) as f64 - 1.0) * 0.05;
-            *p = *p * (1.0 + jitter);
+            *p *= 1.0 + jitter;
         }
         mesh
     }

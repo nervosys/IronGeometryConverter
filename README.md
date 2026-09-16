@@ -441,7 +441,9 @@ to learn and neither is obvious:
 - [Plugin tests](plugins/tests/README.md) — how the integrations are verified
   without their hosts, and what that cannot catch
 - [Security audit](docs/SECURITY-AUDIT.md) — the threat model, what was found,
-  and the three findings still open
+  and what is still open
+- [Fuzzing](fuzz/README.md) — running the importer fuzz targets, and what
+  counts as a finding
 - [Security policy](SECURITY.md) — how to report a vulnerability
 
 ## Lineage

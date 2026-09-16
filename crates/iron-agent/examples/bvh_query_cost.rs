@@ -60,11 +60,11 @@ fn shell(count: usize, inner: f64, outer: f64) -> Vec<Vec3<f64>> {
 }
 
 fn best_of(runs: usize, mut f: impl FnMut()) -> f64 {
-    std::hint::black_box(f());
+    f();
     let mut best = f64::INFINITY;
     for _ in 0..runs {
         let started = Instant::now();
-        std::hint::black_box(f());
+        f();
         best = best.min(started.elapsed().as_secs_f64());
     }
     best

@@ -35,8 +35,10 @@ reach past the sandbox it was opened in:
 - **Process termination from a parser.** A malformed file must produce an
   `Err`, never an `abort` and never an unwind that crosses the C ABI. Rust
   aborts on allocation failure and that cannot be caught, so a header-driven
-  `with_capacity` is a denial of service; see `format::reserve_for`, which
-  bounds every reservation by what the input could actually hold.
+  `with_capacity` — or `vec![0; n]` — is a denial of service. Every reservation
+  must be bounded by what the input could actually hold, not by what the file
+  says about itself: see `format::reserve_for` in `iron-formats`, and the
+  manifest-length check in `iron-store`'s `IgxReader::open`.
 - **Unbounded resource use** — memory or time — driven by a header field rather
   than by the bytes present.
 - **Memory unsafety.** All eleven crates except `iron-ffi` carry

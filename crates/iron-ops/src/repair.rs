@@ -139,6 +139,11 @@ pub fn remove_degenerate_faces<S: iron_autodiff::Scalar>(
     let mut corner_map = Vec::new();
     let mut face_map = Vec::new();
 
+    // The face index is the subject here, not a way of reaching one container:
+    // it addresses `offsets`, `mesh.face`, `mesh.face_area` and the `face_map`
+    // that records which original face survived. Iterating one of those and
+    // enumerating would hide that.
+    #[allow(clippy::needless_range_loop)]
     for f in 0..mesh.num_faces() {
         let start = offsets[f] as usize;
         let corners = mesh.face(f);
@@ -153,8 +158,8 @@ pub fn remove_degenerate_faces<S: iron_autodiff::Scalar>(
             continue;
         }
 
-        for k in 0..corners.len() {
-            indices.push(corners[k]);
+        for (k, corner) in corners.iter().enumerate() {
+            indices.push(*corner);
             corner_map.push(start + k);
         }
         sizes.push(corners.len() as u32);

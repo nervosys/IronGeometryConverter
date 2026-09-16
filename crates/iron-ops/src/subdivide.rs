@@ -113,6 +113,11 @@ pub fn loop_subdivide<S: Scalar>(mesh: &Mesh<S>) -> Result<Mesh<S>> {
     }
 
     // --- even vertices: the originals, moved -----------------------------
+    // `v` is a vertex identity, used to look the vertex up in `source` and in
+    // the adjacency as well as to write its new position. `positions` is also
+    // longer than `vertex_count` by this point — the odd vertices are already
+    // appended — so iterating it would walk past the vertices this loop is for.
+    #[allow(clippy::needless_range_loop)]
     for v in 0..vertex_count {
         let index = v as u32;
         let original = source.position(index);
@@ -392,7 +397,7 @@ mod tests {
         // module exists for.
         let mut cage = primitives::box_mesh::<f64>(Vec3::splat(2.0));
         // Dent one corner.
-        cage.positions[0] = cage.positions[0] * 1.6;
+        cage.positions[0] *= 1.6;
 
         let energy_of = |m: &Mesh<f64>| -> f64 {
             crate::smooth::laplacian_energy(&loop_subdivide(m).unwrap())

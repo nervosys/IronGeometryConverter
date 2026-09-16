@@ -48,6 +48,9 @@ pub const MAGIC: &[u8; 8] = b"IRONGEOM";
 /// The container version this build writes and can read.
 pub const VERSION: u32 = 1;
 
+/// Magic (8) + version (4) + manifest length (8), before the manifest itself.
+const HEADER_LEN: u64 = 8 + 4 + 8;
+
 /// Where one buffer lives in the payload, and how to decode it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BufferRef {
@@ -356,13 +359,38 @@ impl IgxReader {
             .map_err(|e| IronError::io("reading manifest length", &path, e))?;
         let manifest_len = u64::from_le_bytes(buf8);
 
+        // The same defect `format::reserve_for` exists for, in the one reader
+        // that is not behind it: this length is eight attacker-controlled bytes
+        // from the file, and `vec![0; n]` aborts rather than returning an error
+        // when it cannot allocate. A twenty-six byte archive asked for 4.2
+        // exabytes and took the process with it — found by the fuzz target in
+        // `fuzz/`, not by reading, which is the argument for having one.
+        //
+        // The bound is the same idea: a manifest cannot be longer than the
+        // bytes actually left in the file. It does not need to be tight, only
+        // finite and derived from the input rather than from the file's
+        // assertion about itself.
+        let available = file
+            .metadata()
+            .map(|m| m.len().saturating_sub(HEADER_LEN))
+            .unwrap_or(0);
+        if manifest_len > available {
+            return Err(IronError::parse(
+                "igx",
+                iron_core::Location::Byte(HEADER_LEN as usize),
+                format!(
+                    "manifest declares {manifest_len} bytes but only {available} remain in the file"
+                ),
+            ));
+        }
+
         let mut json = vec![0u8; manifest_len as usize];
         file.read_exact(&mut json)
             .map_err(|e| IronError::io("reading manifest", &path, e))?;
         let manifest: Manifest = serde_json::from_slice(&json)
             .map_err(|e| IronError::Json(format!("decoding manifest: {e}")))?;
 
-        let payload_start = 8 + 4 + 8 + manifest_len;
+        let payload_start = HEADER_LEN + manifest_len;
         Ok(Self {
             file,
             path,
@@ -509,6 +537,45 @@ mod tests {
 
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("irongeom-{}-{}.igx", name, std::process::id()))
+    }
+
+    /// The manifest length is eight bytes read straight from the file, and
+    /// `vec![0; n]` does not return an error when it cannot allocate — it calls
+    /// `abort`, which `catch_unwind` cannot intercept, so the guard in
+    /// `iron-ffi` that keeps a panic from crossing into C does not help. A host
+    /// opening an untrusted archive simply vanished.
+    ///
+    /// This is the same defect `format::reserve_for` fixed in the text parsers,
+    /// in the one reader that lives in `iron-store` and so was not behind it.
+    ///
+    /// The input is verbatim from `fuzz/fuzz_targets/read_detected.rs`, which
+    /// found it in under three minutes. Measured before the fix:
+    ///
+    /// ```text
+    /// AddressSanitizer: requested allocation size 0x3b00000000000000
+    /// ```
+    ///
+    /// — 4.2 exabytes, from twenty-six bytes on disk.
+    #[test]
+    fn a_manifest_longer_than_the_file_is_refused_not_allocated() {
+        let bomb: [u8; 26] = [
+            73, 82, 79, 78, 71, 69, 79, 77, // IRONGEOM
+            0, 0, 0, 0, // version 0
+            0, 0, 0, 0, 0, 0, 0, 59, // manifest length: 0x3b00000000000000
+            79, 78, 71, 69, 79, 77, // trailing bytes, six of them
+        ];
+        let path = temp_path("manifest-bomb");
+        std::fs::write(&path, bomb).unwrap();
+
+        let result = IgxReader::open(&path);
+        let _ = std::fs::remove_file(&path);
+
+        let error = result.err().expect("a 26-byte archive claiming 4.2 exabytes was accepted");
+        let said = format!("{error}");
+        assert!(said.contains("manifest declares"), "{said}");
+        // Six bytes follow the twenty-byte header, and the message should say
+        // so rather than only that something was wrong.
+        assert!(said.contains('6'), "{said}");
     }
 
     fn sample_tiles() -> TileSet<f64> {

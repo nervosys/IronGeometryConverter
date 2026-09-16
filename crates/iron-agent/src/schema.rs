@@ -827,7 +827,7 @@ pub fn ontology() -> Ontology {
     )
     .note(
         "formats",
-        &format!("readable and writable in this build: {}", formats_in.join(", ")),
+        format!("readable and writable in this build: {}", formats_in.join(", ")),
     )
 }
 
