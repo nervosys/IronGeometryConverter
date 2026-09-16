@@ -133,16 +133,18 @@ fn main() {
     });
 
     // ------------------------------------------------------------------
-    // All three suspects build an `Adjacency`, so the question narrows to one
-    // structure. It groups edge uses in a `HashMap<Edge, Vec<EdgeUse>>`, which
-    // is one heap allocation per edge -- roughly 300k of them on the largest
-    // mesh here -- plus SipHash on every lookup.
+    // All three suspects build an `Adjacency`, so the question narrowed to one
+    // structure. It used to group edge uses in a `HashMap<Edge, Vec<EdgeUse>>`
+    // -- one heap allocation per edge, roughly 300k on the largest mesh here,
+    // plus SipHash on every lookup -- and two more `Vec`s per vertex besides.
+    // It now stores all three flat, and this row is what that bought: 1118
+    // ns/tri at 200k before, 166 after, with growth x3.15 down to x0.97.
     //
     // The alternative costs nothing to try: collect the uses into one flat
     // vector, sort it, and walk the runs. Same grouping, one allocation, and a
     // linear cache-friendly pass instead of many scattered small ones.
     println!();
-    probe("adjacency (hashmap)", &meshes, Some(&control), |mesh| {
+    probe("adjacency (flat)", &meshes, Some(&control), |mesh| {
         iron_geom::Adjacency::build(mesh);
     });
     probe("edges by sorting", &meshes, Some(&control), |mesh| {

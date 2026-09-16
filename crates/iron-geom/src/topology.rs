@@ -29,7 +29,6 @@
 use crate::mesh::Mesh;
 use iron_autodiff::Scalar;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 /// An undirected edge, identified by its endpoints in ascending order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -63,112 +62,220 @@ pub struct EdgeUse {
 }
 
 /// Connectivity derived from a mesh's index buffer.
+///
+/// ## Why the storage is flat
+///
+/// This used to hold a `HashMap<Edge, Vec<EdgeUse>>` and a `Vec<Vec<u32>>` per
+/// vertex twice over, which is one heap allocation per edge and two per vertex
+/// — around half a million of them on a 200k-triangle mesh, each a few bytes,
+/// scattered across memory.
+///
+/// That cost was measured rather than suspected. `scaling_probe` timed this
+/// build against a control that is unarguably linear in the faces (a plain sum
+/// of face areas) and walks the same buffers:
+///
+/// | | 4k tri | 40k tri | 200k tri | growth |
+/// |---|---|---|---|---|
+/// | sum of areas (control) | 2.4 ns/tri | 2.4 | 2.4 | x1.02 |
+/// | the map-based build | 355 ns/tri | 757 | 1118 | x3.15 |
+/// | the same grouping, sorted | 49 ns/tri | 80 | 92 | x1.89 |
+///
+/// Linear work on this data is flat; the map's growth was the map. And because
+/// `mass_properties`, `repair`, `volume` and everything else needing topology
+/// build one of these, the cost was reaching most of the engine.
+///
+/// So the three collections are stored the way a sparse matrix is: one array of
+/// values, and an array of offsets saying where each row begins. Building it is
+/// a sort and a pair of counting passes, all of them sequential.
 #[derive(Debug, Clone, Default)]
 pub struct Adjacency {
-    edges: HashMap<Edge, Vec<EdgeUse>>,
-    vertex_faces: Vec<Vec<u32>>,
-    /// Neighbouring vertices, sorted, per vertex.
+    /// Distinct edges, ascending. `edge_uses[edge_offsets[i]..edge_offsets[i+1]]`
+    /// are the uses of `edge_keys[i]`.
+    edge_keys: Vec<Edge>,
+    edge_offsets: Vec<u32>,
+    edge_uses: Vec<EdgeUse>,
+
+    /// Faces touching each vertex, ascending, flattened.
+    vertex_face_offsets: Vec<u32>,
+    vertex_face_data: Vec<u32>,
+
+    /// Neighbouring vertices, ascending, flattened.
     ///
     /// Materialised at build time rather than searched for on demand. Deriving
     /// it per query means scanning every edge, which is `O(E)` per vertex and
     /// `O(V·E)` to visit them all — and visiting them all is exactly what a
-    /// Laplacian does, once per iteration, inside an optimisation loop. Storing
-    /// it costs one pass and turns that inner loop into a lookup.
-    vertex_neighbors: Vec<Vec<u32>>,
+    /// Laplacian does, once per iteration, inside an optimisation loop.
+    vertex_neighbor_offsets: Vec<u32>,
+    vertex_neighbor_data: Vec<u32>,
 }
 
 impl Adjacency {
     /// Build the connectivity of `mesh`.
     pub fn build<S: Scalar>(mesh: &Mesh<S>) -> Self {
-        let mut edges: HashMap<Edge, Vec<EdgeUse>> = HashMap::new();
-        let mut vertex_faces = vec![Vec::new(); mesh.num_vertices()];
+        let vertices = mesh.num_vertices();
+
+        // One pass over the corners, collecting into two flat vectors with
+        // their capacity known in advance. Nothing here allocates per edge or
+        // per vertex.
+        let mut raw: Vec<(u32, u32, u32, bool)> = Vec::with_capacity(mesh.num_corners());
+        let mut vertex_faces: Vec<(u32, u32)> = Vec::with_capacity(mesh.num_corners());
 
         for f in 0..mesh.num_faces() {
             let corners = mesh.face(f);
             for (k, v) in corners.iter().enumerate() {
                 let w = corners[(k + 1) % corners.len()];
                 // A face's own repeated vertex produces a zero-length edge that
-                // belongs to no boundary; skipping it keeps degenerate faces from
-                // being reported as holes.
+                // belongs to no boundary; skipping it keeps degenerate faces
+                // from being reported as holes.
                 if *v != w {
-                    edges
-                        .entry(Edge::new(*v, w))
-                        .or_default()
-                        .push(EdgeUse {
-                            face: f as u32,
-                            forward: *v < w,
-                        });
+                    let edge = Edge::new(*v, w);
+                    raw.push((edge.a, edge.b, f as u32, *v < w));
                 }
-                if let Some(list) = vertex_faces.get_mut(*v as usize) {
-                    if list.last() != Some(&(f as u32)) {
-                        list.push(f as u32);
-                    }
+                if (*v as usize) < vertices {
+                    vertex_faces.push((*v, f as u32));
                 }
             }
         }
 
-        let mut vertex_neighbors = vec![Vec::new(); mesh.num_vertices()];
-        for edge in edges.keys() {
-            if let Some(list) = vertex_neighbors.get_mut(edge.a as usize) {
-                list.push(edge.b);
+        // Sorting by the whole tuple groups each edge's uses together and
+        // leaves them in face order, which the map gave incidentally and
+        // several callers read as stable.
+        raw.sort_unstable();
+
+        let mut edge_keys: Vec<Edge> = Vec::new();
+        let mut edge_offsets: Vec<u32> = vec![0];
+        let mut edge_uses: Vec<EdgeUse> = Vec::with_capacity(raw.len());
+
+        let mut i = 0;
+        while i < raw.len() {
+            let (a, b, _, _) = raw[i];
+            while i < raw.len() && raw[i].0 == a && raw[i].1 == b {
+                edge_uses.push(EdgeUse { face: raw[i].2, forward: raw[i].3 });
+                i += 1;
             }
-            if let Some(list) = vertex_neighbors.get_mut(edge.b as usize) {
-                list.push(edge.a);
+            edge_keys.push(Edge { a, b });
+            edge_offsets.push(edge_uses.len() as u32);
+        }
+
+        // Faces around each vertex. Sorted by vertex then face, so the rows
+        // come out ascending and a degenerate face touching a vertex twice
+        // collapses to one entry — which is what the old `last() != f` guard
+        // achieved.
+        vertex_faces.sort_unstable();
+        vertex_faces.dedup();
+
+        let mut vertex_face_offsets = vec![0u32; vertices + 1];
+        for (v, _) in &vertex_faces {
+            vertex_face_offsets[*v as usize + 1] += 1;
+        }
+        for v in 0..vertices {
+            vertex_face_offsets[v + 1] += vertex_face_offsets[v];
+        }
+        let vertex_face_data: Vec<u32> = vertex_faces.iter().map(|(_, f)| *f).collect();
+
+        // Neighbouring vertices, counted then filled — no sort needed for the
+        // rows themselves beyond ordering within each, because every edge is
+        // already distinct.
+        let mut vertex_neighbor_offsets = vec![0u32; vertices + 1];
+        for edge in &edge_keys {
+            if (edge.a as usize) < vertices {
+                vertex_neighbor_offsets[edge.a as usize + 1] += 1;
+            }
+            if (edge.b as usize) < vertices {
+                vertex_neighbor_offsets[edge.b as usize + 1] += 1;
             }
         }
-        // Sorted so that anything built on this — smoothing weights, Laplacian
-        // assembly — produces identical results run to run, whatever order the
-        // edge map happened to iterate in.
-        for list in &mut vertex_neighbors {
-            list.sort_unstable();
-            list.dedup();
+        for v in 0..vertices {
+            vertex_neighbor_offsets[v + 1] += vertex_neighbor_offsets[v];
+        }
+
+        let mut vertex_neighbor_data = vec![0u32; vertex_neighbor_offsets[vertices] as usize];
+        let mut cursor = vertex_neighbor_offsets.clone();
+        for edge in &edge_keys {
+            if (edge.a as usize) < vertices {
+                vertex_neighbor_data[cursor[edge.a as usize] as usize] = edge.b;
+                cursor[edge.a as usize] += 1;
+            }
+            if (edge.b as usize) < vertices {
+                vertex_neighbor_data[cursor[edge.b as usize] as usize] = edge.a;
+                cursor[edge.b as usize] += 1;
+            }
+        }
+        // Ascending within each row, so anything built on this — smoothing
+        // weights, Laplacian assembly — produces identical results run to run.
+        for v in 0..vertices {
+            let from = vertex_neighbor_offsets[v] as usize;
+            let to = vertex_neighbor_offsets[v + 1] as usize;
+            vertex_neighbor_data[from..to].sort_unstable();
         }
 
         Self {
-            edges,
-            vertex_faces,
-            vertex_neighbors,
+            edge_keys,
+            edge_offsets,
+            edge_uses,
+            vertex_face_offsets,
+            vertex_face_data,
+            vertex_neighbor_offsets,
+            vertex_neighbor_data,
         }
     }
 
-    pub fn edge_count(&self) -> usize {
-        self.edges.len()
+    /// The uses of the `i`th edge.
+    fn uses_at(&self, i: usize) -> &[EdgeUse] {
+        let from = self.edge_offsets[i] as usize;
+        let to = self.edge_offsets[i + 1] as usize;
+        &self.edge_uses[from..to]
     }
 
+    /// A row of a flattened table, or an empty slice for an unknown vertex.
+    fn row<'a>(offsets: &[u32], data: &'a [u32], v: u32) -> &'a [u32] {
+        let v = v as usize;
+        if v + 1 >= offsets.len() {
+            return &[];
+        }
+        &data[offsets[v] as usize..offsets[v + 1] as usize]
+    }
+
+    pub fn edge_count(&self) -> usize {
+        self.edge_keys.len()
+    }
+
+    /// Every edge with the faces using it, in ascending edge order.
+    ///
+    /// The order is now guaranteed, where the map gave whatever it happened to
+    /// give. Callers that sorted the result afterwards no longer need to.
     pub fn edges(&self) -> impl Iterator<Item = (&Edge, &[EdgeUse])> {
-        self.edges.iter().map(|(e, u)| (e, u.as_slice()))
+        self.edge_keys
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e, self.uses_at(i)))
     }
 
     /// Faces touching a vertex.
     pub fn faces_around_vertex(&self, v: u32) -> &[u32] {
-        self.vertex_faces
-            .get(v as usize)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        Self::row(&self.vertex_face_offsets, &self.vertex_face_data, v)
     }
 
     /// Vertices joined to `v` by an edge, in ascending order.
     pub fn neighbors(&self, v: u32) -> &[u32] {
-        self.vertex_neighbors
-            .get(v as usize)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        Self::row(
+            &self.vertex_neighbor_offsets,
+            &self.vertex_neighbor_data,
+            v,
+        )
     }
 
     /// Edges used by exactly one face: the mesh's boundary.
     pub fn boundary_edges(&self) -> Vec<Edge> {
-        let mut out: Vec<Edge> = self
-            .edges
-            .iter()
+        // Already ascending: `edges()` walks the sorted keys.
+        self.edges()
             .filter(|(_, uses)| uses.len() == 1)
             .map(|(e, _)| *e)
-            .collect();
-        out.sort_unstable();
-        out
+            .collect()
     }
 
     pub fn boundary_edge_count(&self) -> usize {
-        self.edges.values().filter(|u| u.len() == 1).count()
+        self.edges().filter(|(_, u)| u.len() == 1).count()
     }
 
     /// Edges used by three or more faces, where the surface branches.
@@ -177,36 +284,28 @@ impl Adjacency {
     /// that needs to decide which side is "inside", which is every solid
     /// operation, every slicer and every mass-properties computation.
     pub fn non_manifold_edges(&self) -> Vec<Edge> {
-        let mut out: Vec<Edge> = self
-            .edges
-            .iter()
+        self.edges()
             .filter(|(_, uses)| uses.len() > 2)
             .map(|(e, _)| *e)
-            .collect();
-        out.sort_unstable();
-        out
+            .collect()
     }
 
     /// Shared edges whose two faces traverse them the same way.
     pub fn inconsistently_wound_edges(&self) -> Vec<Edge> {
-        let mut out: Vec<Edge> = self
-            .edges
-            .iter()
+        self.edges()
             .filter(|(_, uses)| uses.len() == 2 && uses[0].forward == uses[1].forward)
             .map(|(e, _)| *e)
-            .collect();
-        out.sort_unstable();
-        out
+            .collect()
     }
 
     /// Every edge has exactly two faces.
     pub fn is_closed(&self) -> bool {
-        self.edges.values().all(|u| u.len() == 2)
+        (0..self.edge_keys.len()).all(|i| self.uses_at(i).len() == 2)
     }
 
     /// Every edge has one or two faces.
     pub fn is_edge_manifold(&self) -> bool {
-        self.edges.values().all(|u| u.len() <= 2)
+        (0..self.edge_keys.len()).all(|i| self.uses_at(i).len() <= 2)
     }
 
     /// Closed, manifold and consistently wound — watertight in the sense a
@@ -228,7 +327,7 @@ impl Adjacency {
 
         // Face-to-face links, via each shared edge.
         let mut links: Vec<Vec<u32>> = vec![Vec::new(); n];
-        for uses in self.edges.values() {
+        for (_, uses) in self.edges() {
             for (i, a) in uses.iter().enumerate() {
                 for b in &uses[i + 1..] {
                     links[a.face as usize].push(b.face);
