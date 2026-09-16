@@ -1,0 +1,16 @@
+# Normalise line endings in the repository to LF.
+#
+# Without this, Git on Windows checks files out with CRLF and stores them back
+# with LF, so a fresh clone immediately shows every file as modified. The
+# plugins target Linux and macOS as well, and shell and Python files with CRLF
+# fail in ways that are tedious to diagnose.
+* text=auto eol=lf
+
+# Binary, and must not be touched.
+*.png binary
+*.jpg binary
+*.dll binary
+*.lib binary
+*.so binary
+*.dylib binary
+*.igx binary

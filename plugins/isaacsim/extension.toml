@@ -1,0 +1,15 @@
+[package]
+version = "0.1.0"
+title = "IronGeometry"
+category = "Simulation"
+description = "Import CAD geometry into a stage with its units, axes and winding converted, and its topology repaired for physics."
+authors = ["Nervosys"]
+repository = "https://github.com/nervosys/IronGeometry"
+keywords = ["cad", "step", "import", "physics", "geometry"]
+
+[dependencies]
+"omni.kit.uiapp" = {}
+"omni.usd" = {}
+
+[[python.module]]
+name = "irongeometry_isaac"

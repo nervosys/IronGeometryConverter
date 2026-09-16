@@ -1,0 +1,23 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.1.0",
+  "FriendlyName": "IronGeometry",
+  "Description": "Differentiable geometry: import CAD and scanned models with units, axes and winding converted correctly, repair them for collision, and stream models too large to hold.",
+  "Category": "Importers",
+  "CreatedBy": "Nervosys",
+  "CreatedByURL": "https://github.com/nervosys/IronGeometry",
+  "DocsURL": "https://github.com/nervosys/IronGeometry/blob/main/docs/PLUGINS.md",
+  "EnabledByDefault": false,
+  "CanContainContent": false,
+  "IsBetaVersion": true,
+  "Installed": false,
+  "Modules": [
+    {
+      "Name": "IronGeometry",
+      "Type": "Editor",
+      "LoadingPhase": "Default",
+      "WhitelistPlatforms": [ "Win64", "Linux", "Mac" ]
+    }
+  ]
+}

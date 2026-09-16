@@ -1,0 +1,18 @@
+[package]
+name = "iron-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Content-addressed chunk storage, streaming and level-of-detail tiling for IronGeometry"
+
+[dependencies]
+iron-autodiff.workspace = true
+iron-core.workspace = true
+iron-geom.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }
+blake3 = { workspace = true }
+lz4_flex = { workspace = true }

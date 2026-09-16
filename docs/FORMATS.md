@@ -1,0 +1,206 @@
+# Formats
+
+Twelve formats, read and written. What each keeps, what it cannot, and where the
+traps are.
+
+## Capability table
+
+| Format | Read | Write | Units | Hierarchy | Carries |
+|---|:--:|:--:|:--:|:--:|---|
+| STL (ASCII) | yes | yes | — | — | loose triangles |
+| STL (binary) | yes | yes | — | — | loose triangles |
+| OBJ + MTL | yes | yes | — | groups | n-gons, per-corner UVs, materials |
+| PLY (ASCII) | yes | yes | — | — | arbitrary declared per-vertex fields |
+| PLY (binary LE) | yes | yes | — | — | arbitrary declared per-vertex fields |
+| OFF | yes | yes | — | — | n-gons |
+| glTF | yes | yes | metres | yes | scene graph, instancing, PBR |
+| GLB | yes | yes | metres | yes | scene graph, instancing, PBR |
+| USDA | yes | yes | declared | yes | stage units, up-axis, mesh prims |
+| STEP | yes | faceted | declared | yes | exact surfaces, B-rep topology |
+| DXF | yes | yes | `$INSUNITS` | — | 3-D faces, polylines |
+| XYZ | yes | yes | — | — | points, inferred columns |
+| PCD (ASCII) | yes | yes | — | — | points with declared fields |
+| IGX | yes | yes | yes | yes | everything, tiled |
+
+`iron formats` prints this from the live registry, so it is never out of date.
+
+## Detection
+
+Decided from the bytes, with the extension as a tiebreaker, and reported with a
+confidence:
+
+| Confidence | Means |
+|---|---|
+| `Certain` | the contents carry an unambiguous signature |
+| `Likely` | the contents are consistent with what the extension names |
+| `Extension` | only the extension supports the conclusion |
+
+Two cases make this worth doing properly.
+
+**STL.** ASCII and binary share an extension. An ASCII file opens with `solid`,
+but so does the 80-byte *name field* of a binary STL written by several tools.
+The distinguishing test is whether `facet` appears in the text. This engine's
+own writer starts its header with `IronGeometry` rather than `solid`, so it does
+not lay that trap for others.
+
+**PLY.** Announces its own encoding on line two, which is the only reliable way
+to tell ASCII from binary.
+
+## Units are the thing that goes wrong
+
+Very little is lost translating triangles. What is lost is context.
+
+A file that declares its own units is **authoritative**, and `assume_frame` is a
+*fallback* for formats that declare nothing — never an override. STEP says
+millimetres; that means millimetres whatever the caller guessed.
+
+`unitless` is a real value, distinct from metres. STL and raw point clouds
+declare nothing, and recording "unknown" means a later conversion declines to
+rescale rather than multiplying by a factor nobody checked.
+
+## Per-format notes
+
+### STL
+
+The worst format still in daily use and the most important to get right. No
+units, names, colours, hierarchy or vertex sharing.
+
+Two decisions. The file's stated per-facet normals are **ignored** — they are
+redundant with the winding and wrong in a large fraction of real files, and a
+reader that trusts them produces geometry whose shading disagrees with its own
+topology. And the mesh is left **unwelded**, because welding is a lossy decision
+with a tolerance, and doing it silently on import would make two files that
+differ only in tessellation compare equal. Weld explicitly with
+`postprocess weld_vertices` or `prepare_for printing`.
+
+### OBJ
+
+Indexes positions, texture coordinates and normals *separately*: a face corner
+is `v/vt/vn`, and the three indices are unrelated. That is strictly more
+expressive than a GPU vertex buffer, and converting between them is where most
+readers go wrong — either discarding the UVs or duplicating every vertex. This
+reader keeps positions shared and stores UVs and normals **per corner**, which
+is exactly what the format means and loses nothing, texture seams included.
+
+Negative indices — counting backwards from the end, used exclusively by several
+CAD exporters — are handled.
+
+MTL round-trips base colour, transparency, index of refraction, emission,
+roughness and texture slots. `Tr` and `d` are the same quantity written the
+opposite way round, which is how models import fully invisible; both are read
+correctly.
+
+### PLY
+
+The only widely supported format whose header declares its own schema, which
+makes it the natural carrier for per-vertex data the engine cannot anticipate.
+
+The reader is driven by that header. Recognised names become typed attributes,
+and **anything unrecognised is still read, still typed, and still carried
+through** — a scan pipeline's custom confidence or classification column is
+often the entire reason the file exists.
+
+Both `vertex_indices` and `vertex_index` are accepted, because files in the wild
+use both. Binary big-endian is declined loudly rather than misread.
+
+### glTF / GLB
+
+The closest thing to a universal runtime format, and the only one here carrying
+a scene graph, instancing, PBR materials *and* a declared unit at the same time.
+
+Specified as Y-up, right-handed, metres — and, unusually, it means it. So an
+export **converts** rather than writing as-is. That conversion is where the
+engine earns its keep: sending a Z-up millimetre CAD part to a Y-up metre
+runtime is exactly the trip that otherwise produces a model lying on its side at
+a thousand times its size.
+
+Interleaved attributes are read with their `byteStride`; ignoring it reads the
+normals as positions. Non-triangle primitive modes are skipped *and reported*,
+rather than read as triangles and silently wrong.
+
+### USDA
+
+What Omniverse and Isaac Sim are built on. It states its own `metersPerUnit` and
+`upAxis`, so a file is self-describing in the way STL is not; both are read and
+written.
+
+Exported meshes carry `subdivisionScheme = "none"`. Without it USD renderers
+subdivide them, and a CAD part arrives visibly rounded off at every edge.
+
+Binary `.usdc` is not implemented: it is a versioned, compressed,
+internal-layout format with no published stable specification, and approximating
+it would produce files that appear to work and then fail inside the runtime.
+
+### STEP
+
+The one format here carrying exact geometry, real units and assembly structure
+together. The reader parses the Part 21 entity graph, recovers the declared
+unit, and builds B-rep topology preserving analytic surfaces **as analytic** — a
+hole recognised as a cylinder can be drilled; the same hole delivered as a
+spline patch has to be machined.
+
+`FACETED_BREP` is read into a mesh directly, and faceted b-rep is what export
+writes: a legitimate AP203 solid that opens in any CAD system, and emphatically
+not a reconstruction of exact surfaces. This engine has no kernel and will not
+pretend the tessellated cylinder it writes is a cylinder.
+
+### DXF
+
+A stream of group-code and value pairs. Reads `3DFACE`, `LINE`,
+`POLYLINE`/`VERTEX`, `LWPOLYLINE` and `POINT`, and **reports what it skipped** —
+dimensions, hatches and text have no geometric meaning here, and dropping them
+without saying so would make a converted drawing look complete when it is not.
+
+A triangular `3DFACE` repeats its third corner as the fourth; treating that
+literally would put a zero-area corner on every triangle in the file.
+
+### XYZ and PCD
+
+XYZ has no header at all, so the column layout is inferred and the inference is
+**reported** in the provenance. Six columns are genuinely ambiguous —
+`x y z r g b` and `x y z nx ny nz` are both common — and are told apart by
+whether the trailing three values look like a unit vector, which a normal is and
+a colour essentially never is. A ragged file is refused rather than guessed at.
+
+PCD has a real header naming its fields. `NaN` rows are how PCD marks a sample
+the sensor did not get, so they are dropped rather than treated as corruption.
+
+### IGX
+
+The engine's own tiled container. The manifest sits at the front, so a reader
+knows the model's bounds, unit, tile count and each tile's position in space
+before fetching any payload. See [ARCHITECTURE.md](ARCHITECTURE.md) for why
+tiles are self-contained and what that costs.
+
+## Conversion warnings
+
+Most conversions succeed while discarding the point of the model.
+`Registry::conversion_warnings` answers *before* doing it:
+
+```
+$ iron convert bracket.step part.stl
+lost in conversion: the node hierarchy will be flattened and instancing baked, so
+  a repeated part is written once per placement; normals, texture coordinates,
+  colours and material assignments will be dropped; the target format records no
+  unit, so the receiving program will have to be told what the numbers mean
+```
+
+## Post-processing
+
+Readers stay faithful; adaptation is a declared, inspectable pipeline.
+
+Steps are **reordered into a working sequence automatically**, because they
+depend on each other: welding must precede degenerate removal (a crack's faces
+are not degenerate until the crack is closed), orientation needs a closed mesh,
+and normal generation must come last because anything that moves or merges
+vertices invalidates it.
+
+| Preset | For |
+|---|---|
+| `rendering` | triangulate, drop degenerates, smooth normals, reorder vertices |
+| `printing` | weld, repair, triangulate, unify winding, orient outward |
+| `simulation` | bake transforms, weld, repair, split bodies, orient outward |
+| `faithful` | change nothing; only check soundness |
+
+Every step reports what it changed. A pipeline that silently deleted 40% of a
+model is otherwise indistinguishable from one that did nothing, until much later.

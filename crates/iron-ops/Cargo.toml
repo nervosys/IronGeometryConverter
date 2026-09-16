@@ -1,0 +1,15 @@
+[package]
+name = "iron-ops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Differentiable geometry processing: repair, smoothing, subdivision, decimation, measurement and optimisation"
+
+[dependencies]
+iron-autodiff.workspace = true
+iron-core.workspace = true
+iron-geom.workspace = true
+serde = { workspace = true }
