@@ -65,6 +65,33 @@ that skipped it would omit the one format with a known bomb.
 Re-seeding an existing corpus is fine and expected — libFuzzer grows the
 directory as it works, and the seeds simply get overwritten with themselves.
 
+## Minimise the corpus between long runs
+
+```sh
+cargo +nightly fuzz cmin read_detected
+cargo +nightly fuzz cmin read_as_format
+```
+
+This is not housekeeping you can skip on this platform. A corpus left to grow
+reached about 4,000 entries here, and after that `cargo fuzz run` exited
+**1 immediately after `INITED`, printing nothing at all** — no panic, no
+sanitizer report, no artifact, no `Done` line. It reads exactly like a crash
+with the message swallowed, and it is not one:
+
+- replaying the whole 3,997-entry corpus with `-runs=0` passed clean;
+- the same target against a fresh empty corpus ran 377,705 executions and
+  exited 0;
+- after `cmin` cut the corpus to 1,692, a 300-second run completed normally.
+
+So the trigger is the size or shape of the grown corpus, not the parsers. The
+underlying cause is not isolated — what is established is the reproduction and
+the remedy. Budget for it: `cmin` took a few minutes here and roughly halved
+both corpora.
+
+The reason to write this down is that the failure mimics a finding. Anyone who
+sees a silent exit 1 and a log that stops mid-progress will reasonably assume
+the fuzzer found something, and go looking for a bug that is not there.
+
 `fuzz/corpus/` is not tracked. Regenerating it is one command, and a corpus
 grows as libFuzzer works, so committing it would mean committing build output
 that changes on every run.

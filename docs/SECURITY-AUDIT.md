@@ -243,6 +243,23 @@ Measured, each after the fixes it prompted, with no panic, abort or hang:
 | `read_detected` | none | 631,142 | 301 s | 2,368 |
 | `read_as_format` | none | 168,291 | 301 s | 1,774 |
 | `read_detected` | 68 seeds | 66,570 | 421 s | 5,786 |
+| `read_detected` | seeded, grown | 178,463 | 1,801 s | 6,162 |
+| `read_as_format` | seeded, minimised | 273,697 | 301 s | 2,445 |
+
+The half-hour `read_detected` run is the longest so far and found nothing, which
+is the first result here that is worth anything as reassurance rather than as a
+bug report.
+
+One operational trap came out of it, recorded in `fuzz/README.md` because it
+mimics a finding convincingly. With a corpus left to grow to about 4,000
+entries, `cargo fuzz run` began exiting **1 immediately after `INITED` with no
+output at all** — no panic, no sanitizer report, no artifact, no `Done` line.
+That looks exactly like a crash whose message was lost. It is not one: replaying
+all 3,997 entries with `-runs=0` passed clean, the same target against a fresh
+empty corpus ran 377,705 executions and exited 0, and after `cargo fuzz cmin`
+cut the corpus to 1,692 a full run completed normally. The cause is not
+isolated; the reproduction and the remedy are. Minimising between long runs is
+now part of the documented procedure.
 
 Read those together rather than as a ranking. The seeded run does an order of
 magnitude fewer executions and is worth far more: each one carries a real file
@@ -260,12 +277,18 @@ writers' branches are all represented. IGX goes through its path-based writer,
 deliberately: it cannot be written any other way, and it is the format finding 8
 was in, so a corpus that skipped it would omit the one parser with a known bomb.
 
-The tool counts the files it left on disk rather than the writes it thinks it
-made. The first version reported 68 seeds into a directory holding 58, because
-`StlAscii` and `StlBinary` both claim `.stl` and overwrote each other, as did
-the two PLY variants. A tally kept by the loop that does the writing cannot
-catch that; counting the directory afterwards can, and now does, as a hard
-failure.
+The tool checks its tally against the distinct names it wrote. The first version
+reported 68 seeds into a directory holding 58, because `StlAscii` and
+`StlBinary` both claim `.stl` and overwrote each other, as did the two PLY
+variants — a tally kept by the loop doing the writing cannot catch that.
+
+The first attempt at the check was itself wrong in a way worth recording:
+it compared the tally against the number of files in the directory, which is
+only the same number when the directory starts empty. Corpora are normally
+re-seeded after libFuzzer has grown them — 906 entries for one target here,
+2,870 for the other — so the guard reported a collision that was not there and
+failed on the ordinary case. It had been written against the situation in front
+of me, a directory I had just deleted, and not against the one it would meet.
 
 What this still does **not** amount to: a local run of minutes is a smoke test,
 not assurance. There are no continuous runs, no CI, and no coverage measurement.
@@ -380,7 +403,8 @@ moved the wrapped number somewhere else would pass a weaker test.
 - `usda` sums face counts in `u64` and refuses negative ones by name rather
   than wrapping them (finding 10).
 - `write_seeds` builds a fuzz corpus from the project's own exporters, and
-  verifies what landed on disk rather than what it thinks it wrote.
+  checks its tally against the distinct names it wrote so a collision cannot
+  pass unnoticed.
 - `fuzz/` — two `cargo-fuzz` targets over all fourteen formats, and a README
   covering the Windows ASan runtime that otherwise looks like a broken target.
 - `cargo clippy --all-targets -- -D warnings` passes workspace-wide.
@@ -398,9 +422,20 @@ Finding 4 is the only one left open, and it is a deliberate deferral with its
 reasoning recorded: the hash changes when a deployment actually carries the
 obligation, not on the chance that one might.
 
-What is genuinely unfinished is not a finding but a practice. The fuzz targets
-have been run for minutes, not hours, against no seeded corpus and with no
-coverage measurement, and nothing runs them but a person who remembers to. On
-the evidence of finding 8 — three minutes to the first uncatchable abort — that
-is where the next real defect is, and a control nobody runs is the same shape of
-problem as the lint gate in finding 6.
+What is genuinely unfinished is not a finding but a practice. The corpus is
+seeded now and the longest run is half an hour rather than five minutes, which
+is the difference between a smoke test and a weak assurance. It is still not
+assurance. There is no coverage-guided stopping criterion, no continuous run,
+no CI, and nothing executes any of it but a person who remembers to.
+
+That last part is the one that matters. Every defect in findings 8, 9 and 10 was
+found within minutes of *someone deciding to look*, and three of the four times
+the harness was improved it produced another one. A control that only runs when
+somebody remembers is the same shape of problem as the lint gate in finding 6,
+and it failed the same way inside this very audit: the strict lint gate was
+verified clean, a test was written afterwards that broke it, and the claim went
+into a commit message unmeasured.
+
+The obvious next step is making these run without being remembered. The user
+has asked that CI be left alone, so that is a decision to take later rather than
+an oversight to correct.
