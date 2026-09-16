@@ -167,9 +167,10 @@ fn sphere_of(target: usize) -> Mesh<f64> {
 
 fn report(m: &Measurement) {
     println!(
-        "   {:<24} {:>9.2} ms   {:>7.1} ns/{:<7} spread {:>5.0}%  n={}",
+        "   {:<24} {:>9.2} ms (med {:>8.2})  {:>7.1} ns/{:<7} spread {:>5.0}%  n={}",
         m.stage,
         m.best.as_secs_f64() * 1e3,
+        m.median.as_secs_f64() * 1e3,
         m.per_element_ns(),
         m.unit,
         m.spread(),
