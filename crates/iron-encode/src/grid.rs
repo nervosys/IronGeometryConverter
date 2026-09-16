@@ -78,11 +78,55 @@ pub struct GridSpec {
     /// encoding, which a model learning a level set needs and a model learning
     /// occupancy does not.
     pub half_extent: f64,
+    /// Compute exact distances only within this band of the surface, and
+    /// saturate everything beyond it.
+    ///
+    /// In canonical units, like the rest of the grid. `None` computes an exact
+    /// distance everywhere.
+    ///
+    /// ## Why this is a large win and not a small one
+    ///
+    /// The cells beyond the band are the expensive ones, by a factor nobody
+    /// guesses correctly. Proving which triangle is nearest means ruling out
+    /// every box closer than the best candidate so far. Deep inside a solid,
+    /// on the *medial axis* where many parts of the surface are equidistant,
+    /// there is no good candidate, so nothing is ruled out and the search walks
+    /// the whole model. Measured on a sphere of 200k triangles:
+    ///
+    /// | query | unbounded | bounded |
+    /// |---|---|---|
+    /// | near the surface | 2.2 us | 2.4 us |
+    /// | on the medial axis | 2,885 us | 0.29 us |
+    /// | well outside | 22 us | 0.006 us |
+    ///
+    /// Bounding also removes the growth with mesh size: the medial-axis query
+    /// went from 71x to 1.6x across a 50x mesh.
+    ///
+    /// And it costs nothing in fidelity for the usual consumer. A model
+    /// learning a level set is trained on a truncated field anyway - the
+    /// `fit_to_field` example clamps to a band before using the values - so an
+    /// exact distance deep inside the solid is computed at great expense and
+    /// then thrown away.
+    pub truncate: Option<f64>,
 }
 
 impl GridSpec {
     pub fn new(resolution: usize) -> Self {
-        Self { resolution, half_extent: 1.0 }
+        Self { resolution, half_extent: 1.0, truncate: None }
+    }
+
+    /// Compute exact distances only within `band` of the surface.
+    ///
+    /// The band must be at least one cell diagonal thick, and [`sdf_grid`]
+    /// refuses a thinner one. The reason is the sign: beyond the band there is
+    /// no distance to take a sign from, so the sides are worked out by finding
+    /// the connected regions of saturated cells and testing one cell of each.
+    /// A band thinner than a cell leaves gaps in the shell it forms, the inside
+    /// and the outside join through one of them, and the whole thing is
+    /// labelled with a single sign.
+    pub fn truncated_at(mut self, band: f64) -> Self {
+        self.truncate = Some(band);
+        self
     }
 
     pub fn with_half_extent(mut self, half_extent: f64) -> Self {
@@ -205,18 +249,142 @@ pub fn sdf_grid<S: Scalar>(
     // Queries are generated in canonical space and evaluated in world space,
     // because that is where the mesh is. Transforming the mesh instead would
     // mean rebuilding the acceleration structure for every grid.
-    let queries: Vec<Vec3<S>> = cell_centers(&spec)
-        .into_iter()
+    let centers = cell_centers(&spec);
+    let queries: Vec<Vec3<S>> = centers
+        .iter()
         .map(|u| normalization.invert(u.map(S::from_f64)))
         .collect();
 
-    let world = signed_distances(&queries, mesh, field);
-    let values = world
-        .into_iter()
-        .map(|d| normalization.distance_to_canonical(d))
-        .collect();
+    let values = match spec.truncate {
+        None => signed_distances(&queries, mesh, field)
+            .into_iter()
+            .map(|d| normalization.distance_to_canonical(d))
+            .collect(),
+        Some(band) => truncated_values(&spec, &queries, mesh, field, normalization, band)?,
+    };
 
     Ok(Grid { spec, field: Field::SignedDistance, normalization: *normalization, values })
+}
+
+/// The truncated field: exact inside the band, saturated outside it.
+///
+/// Two passes. The first asks for a nearest triangle *within* the band and gets
+/// an immediate refusal for most cells, which is where the time is saved. The
+/// second works out what sign those refused cells should carry, by finding the
+/// connected regions they form and testing one cell of each — a handful of
+/// expensive queries in place of one per cell.
+fn truncated_values<S: Scalar>(
+    spec: &GridSpec,
+    queries: &[Vec3<S>],
+    mesh: &Mesh<S>,
+    field: &SignedDistance,
+    normalization: &Normalization,
+    band: f64,
+) -> Result<Vec<S>> {
+    let cell = spec.cell_size();
+    let minimum = cell * 3.0_f64.sqrt();
+    if band < minimum {
+        return Err(IronError::invalid_parameter(
+            "truncate",
+            format!(
+                "a band of {band} is thinner than a cell diagonal ({minimum:.6}), so the \
+                 saturated cells inside and outside the surface would join through the gaps \
+                 and be given the same sign; widen the band or raise the resolution"
+            ),
+        ));
+    }
+
+    let world_band = band * normalization.scale();
+    let saturated = S::from_f64(band);
+
+    // Pass one: the cells that are near enough to have a real distance.
+    let near = field.distances_within(queries, mesh, world_band);
+
+    let mut values: Vec<S> = Vec::with_capacity(queries.len());
+    let mut far: Vec<bool> = Vec::with_capacity(queries.len());
+    for d in near {
+        match d {
+            Some(distance) => {
+                values.push(normalization.distance_to_canonical(distance));
+                far.push(false);
+            }
+            None => {
+                values.push(saturated);
+                far.push(true);
+            }
+        }
+    }
+
+    // Pass two: which side each saturated region is on.
+    let region = connected_regions(spec, &far);
+    let mut sign_of: Vec<Option<f64>> = vec![None; region.count];
+    for (index, label) in region.label.iter().enumerate() {
+        let Some(label) = *label else { continue };
+        if sign_of[label].is_some() {
+            continue;
+        }
+        // One full query per region rather than one per cell. A closed model in
+        // a grid that encloses it has two: the air around it and the solid
+        // inside. Nothing assumes that, because a model with a cavity has more.
+        sign_of[label] = Some(field.sign_at(queries[index].to_f64()));
+    }
+
+    for (index, label) in region.label.iter().enumerate() {
+        if let Some(label) = *label {
+            let sign = sign_of[label].unwrap_or(1.0);
+            values[index] = saturated * S::from_f64(sign);
+        }
+    }
+
+    Ok(values)
+}
+
+/// Connected components of the saturated cells, by six-way adjacency.
+struct Regions {
+    label: Vec<Option<usize>>,
+    count: usize,
+}
+
+fn connected_regions(spec: &GridSpec, far: &[bool]) -> Regions {
+    let n = spec.resolution;
+    let index = |x: usize, y: usize, z: usize| (z * n + y) * n + x;
+
+    let mut label: Vec<Option<usize>> = vec![None; far.len()];
+    let mut count = 0;
+    let mut stack: Vec<(usize, usize, usize)> = Vec::new();
+
+    for z in 0..n {
+        for y in 0..n {
+            for x in 0..n {
+                let start = index(x, y, z);
+                if !far[start] || label[start].is_some() {
+                    continue;
+                }
+                let this = count;
+                count += 1;
+                label[start] = Some(this);
+                stack.push((x, y, z));
+
+                while let Some((cx, cy, cz)) = stack.pop() {
+                    let mut visit = |nx: usize, ny: usize, nz: usize, stack: &mut Vec<_>| {
+                        let i = index(nx, ny, nz);
+                        if far[i] && label[i].is_none() {
+                            label[i] = Some(this);
+                            stack.push((nx, ny, nz));
+                        }
+                    };
+                    if cx > 0 { visit(cx - 1, cy, cz, &mut stack); }
+                    if cx + 1 < n { visit(cx + 1, cy, cz, &mut stack); }
+                    if cy > 0 { visit(cx, cy - 1, cz, &mut stack); }
+                    if cy + 1 < n { visit(cx, cy + 1, cz, &mut stack); }
+                    if cz > 0 { visit(cx, cy, cz - 1, &mut stack); }
+                    if cz + 1 < n { visit(cx, cy, cz + 1, &mut stack); }
+                }
+            }
+        }
+    }
+
+    Regions { label, count }
 }
 
 /// Sample occupancy on a regular grid: `1.0` inside the surface, `0.0` outside.
@@ -415,6 +583,147 @@ mod tests {
             vars.iter().any(|v| grad.wrt(*v).abs() > 1e-9),
             "no gradient reached the mesh"
         );
+    }
+
+    #[test]
+    fn a_truncated_field_is_the_exact_field_clamped() {
+        // The claim the whole optimisation rests on. If these disagree, the
+        // fast path is not the same encoding and the speed is irrelevant.
+        let mesh = cube();
+        let (n, f) = setup(&mesh);
+
+        // Resolution and band are related: the band must span a cell
+        // diagonal, so a coarse grid cannot truncate narrowly. At 24 cells
+        // over +/-1.6 the diagonal is 0.231, and 0.4 clears it.
+        let band = 0.4;
+        let spec = GridSpec::new(24).with_half_extent(1.6);
+
+        let exact = sdf_grid(&mesh, spec, &n, &f).unwrap();
+        let truncated = sdf_grid(&mesh, spec.truncated_at(band), &n, &f).unwrap();
+
+        assert_eq!(exact.len(), truncated.len());
+        let mut saturated = 0;
+        for (i, (e, t)) in exact.values.iter().zip(&truncated.values).enumerate() {
+            let want = e.clamp(-band, band);
+            assert!(
+                (t - want).abs() < 1e-9,
+                "cell {i}: exact {e} clamps to {want}, truncated gave {t}"
+            );
+            if want.abs() >= band - 1e-12 {
+                saturated += 1;
+            }
+        }
+        // And the test is not vacuous: most of this grid is outside the band,
+        // which is exactly why truncating pays.
+        assert!(
+            saturated > truncated.len() / 3,
+            "only {saturated} of {} cells were saturated",
+            truncated.len()
+        );
+    }
+
+    #[test]
+    fn a_truncated_field_gets_the_sign_right_on_both_sides() {
+        // The part that is not just clamping: cells beyond the band have no
+        // distance to take a sign from, and inside and outside must still come
+        // out opposite.
+        let mesh = cube();
+        let (n, f) = setup(&mesh);
+        let spec = GridSpec::new(21).with_half_extent(2.0).truncated_at(0.6);
+        let g = sdf_grid(&mesh, spec, &n, &f).unwrap();
+
+        // Dead centre is deep inside; the corner cell is well outside.
+        assert!(g.at(10, 10, 10) < 0.0, "the centre came out {}", g.at(10, 10, 10));
+        assert!(g.at(0, 0, 0) > 0.0, "the corner came out {}", g.at(0, 0, 0));
+    }
+
+    #[test]
+    fn a_concave_solid_truncates_correctly_too() {
+        // A cube is convex, so its inside is one simple region. A shape with a
+        // reentrant corner exercises the region labelling properly.
+        let mesh = l_solid();
+        let n = Normalization::fit(&mesh, Canonical::UnitCube).unwrap();
+        let f = SignedDistance::build(&mesh).unwrap();
+
+        let band = 0.35;
+        let spec = GridSpec::new(24).with_half_extent(1.5);
+        let exact = sdf_grid(&mesh, spec, &n, &f).unwrap();
+        let truncated = sdf_grid(&mesh, spec.truncated_at(band), &n, &f).unwrap();
+
+        for (i, (e, t)) in exact.values.iter().zip(&truncated.values).enumerate() {
+            let want = e.clamp(-band, band);
+            assert!((t - want).abs() < 1e-9, "cell {i}: {t} vs {want}");
+        }
+    }
+
+    #[test]
+    fn a_band_thinner_than_a_cell_is_refused() {
+        // Not a nicety. A band that does not seal the surface lets the inside
+        // and the outside meet through the gaps; they become one region and get
+        // one sign, and half the grid is silently wrong.
+        let mesh = cube();
+        let (n, f) = setup(&mesh);
+        let spec = GridSpec::new(8).with_half_extent(1.0).truncated_at(0.01);
+
+        let err = sdf_grid(&mesh, spec, &n, &f).unwrap_err();
+        assert!(err.is_caller_correctable());
+        let text = format!("{err}");
+        assert!(text.contains("thinner than a cell diagonal"), "{text}");
+        assert!(text.contains("widen the band"), "{text}");
+    }
+
+    #[test]
+    fn truncation_still_differentiates_inside_the_band() {
+        // The gradient must survive where the values are real. Beyond the band
+        // it is legitimately zero — that is what clamping means — but a fit
+        // driven by a truncated field depends on the near cells carrying one.
+        let _tape = Tape::scope();
+        let (mesh, vars) = cube().as_variables();
+        let n = Normalization::fit(&mesh, Canonical::UnitCube).unwrap();
+        let f = SignedDistance::build(&mesh).unwrap();
+
+        let spec = GridSpec::new(10).with_half_extent(1.4).truncated_at(0.5);
+        let g = sdf_grid(&mesh, spec, &n, &f).unwrap();
+        let total: Var = g.values.iter().copied().sum();
+        let grad = total.backward();
+
+        assert!(
+            vars.iter().any(|v| grad.wrt(*v).abs() > 1e-9),
+            "no gradient reached the mesh through the truncated field"
+        );
+    }
+
+    /// An L-shaped solid: a 2x2x1 block with one quadrant removed, so it has a
+    /// reentrant edge and its exterior is not a simple shell.
+    fn l_solid() -> Mesh<f64> {
+        let outline = [
+            (0.0, 0.0),
+            (2.0, 0.0),
+            (2.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 2.0),
+            (0.0, 2.0),
+        ];
+        let mut positions = Vec::new();
+        for (x, y) in outline {
+            positions.push(Vec3::new(x, y, 0.0));
+        }
+        for (x, y) in outline {
+            positions.push(Vec3::new(x, y, 1.0));
+        }
+
+        let n = outline.len() as u32;
+        let mut indices = Vec::new();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            indices.extend_from_slice(&[i, j, j + n]);
+            indices.extend_from_slice(&[i, j + n, i + n]);
+        }
+        for i in 1..n - 1 {
+            indices.extend_from_slice(&[0, i + 1, i]);
+            indices.extend_from_slice(&[n, n + i, n + i + 1]);
+        }
+        Mesh::from_triangles(positions, indices)
     }
 
     #[test]

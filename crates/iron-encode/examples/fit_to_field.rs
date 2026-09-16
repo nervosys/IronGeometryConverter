@@ -117,7 +117,13 @@ fn main() -> Result<()> {
     // check the answer at the end — the fit never sees it.
     let target_mesh = target_shape();
     let frame = Normalization::fit(&target_mesh, Canonical::UnitCube)?;
-    let spec = GridSpec::new(24).with_half_extent(1.25);
+    // Truncated at the same band the loss clamps to, so the cells beyond it
+    // are never computed rather than computed and thrown away. The cell
+    // diagonal here is 0.180, comfortably inside the 0.25 band the
+    // truncation requires.
+    let spec = GridSpec::new(24)
+        .with_half_extent(1.25)
+        .truncated_at(BAND);
 
     let target: Vec<f64> = {
         let field = SignedDistance::build(&target_mesh)?;

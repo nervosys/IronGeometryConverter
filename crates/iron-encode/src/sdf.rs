@@ -194,6 +194,36 @@ impl SignedDistance {
         if offset.dot(normal) >= 0.0 { 1.0 } else { -1.0 }
     }
 
+    /// Signed distance, but only for the points that have a surface within
+    /// `limit`. Everything further away reports `None`.
+    ///
+    /// The point of it is what it does *not* do. A query with nothing inside
+    /// the limit has the root box rejected on sight and never touches the
+    /// model, which turns the most expensive cells of a distance field into the
+    /// cheapest. See [`iron_ops::Bvh::nearest_within`] for the measurements.
+    ///
+    /// `limit` is in the mesh's own units, not canonical ones.
+    pub fn distances_within<S: Scalar>(
+        &self,
+        points: &[Vec3<S>],
+        mesh: &Mesh<S>,
+        limit: f64,
+    ) -> Vec<Option<S>> {
+        // Hoisted: triangulating per point would cost more than the search it
+        // is here to accelerate.
+        let triangulated = mesh.triangulated();
+        points
+            .iter()
+            .map(|p| {
+                let world = p.to_f64();
+                let (face, _) = self.bvh.nearest_within(world, limit)?;
+                let tri = triangulated.triangle(face)?;
+                let magnitude = (closest_point_on_triangle(*p, &tri) - *p).length();
+                Some(magnitude * S::from_f64(self.sign_near(world, face)))
+            })
+            .collect()
+    }
+
     /// The normal the sign test must be taken against, chosen by where the
     /// closest point actually lies.
     fn pseudonormal(&self, face: usize, tri: &[Vec3<f64>; 3], closest: Vec3<f64>) -> Vec3<f64> {
