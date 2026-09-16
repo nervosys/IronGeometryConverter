@@ -20,6 +20,24 @@
 //! grows no faster than the control has nothing to answer for; one that grows
 //! considerably faster does.
 //!
+//! ## Compare within a run, never between runs
+//!
+//! Only the *ratios* here travel. The absolute figures do not: the control
+//! itself has been measured at 2.4 and at 4.1 ns per triangle on this machine
+//! within minutes, staying consistent inside each run and moving between them.
+//!
+//! That is not a curiosity, it is the trap. `element quality` appeared to
+//! improve by 28% immediately after an unrelated change, which was tempting to
+//! bank — and it cannot have been caused by it, because `quality_report` never
+//! builds an `Adjacency`. Six runs put it between 30.5 and 47.9 ns per triangle
+//! with no before-and-after separation. It was variance, and the ratio to the
+//! control said so in every run: at or below 1.0, linear throughout.
+//!
+//! Recompiling also moves things that were not edited, because function
+//! addresses shift and the instruction cache behaves differently. Take a
+//! speedup seriously when there is a causal path to it and the ratio moves;
+//! treat a number that improves without one as noise until shown otherwise.
+//!
 //! ```text
 //! cargo run --release -p iron-agent --example scaling_probe
 //! ```
