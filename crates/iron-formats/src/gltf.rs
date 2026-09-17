@@ -38,6 +38,18 @@ const GLB_MAGIC: &[u8; 4] = b"glTF";
 const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 
+/// The most elements an accessor may declare while carrying no data.
+///
+/// Every other accessor is bounded by the buffer it reads from — the bytes have
+/// to exist. A view-less accessor is defined to read as zeros, so it names a
+/// size the file does not back, and nothing else limits it.
+///
+/// 2^24 matches the ceilings `iron-encode` already uses for sample counts and
+/// grid cells. A mesh with more than sixteen million vertices is not going to
+/// arrive as an accessor with no buffer; it will arrive with one, and be
+/// checked against it.
+const MAX_IMPLIED_ELEMENTS: usize = 16_777_216;
+
 /// glTF component type codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ComponentType {
@@ -257,7 +269,29 @@ impl Assets {
 
         // A sparse or view-less accessor reads as zeros, which the
         // specification defines and which several exporters rely on.
+        //
+        // It is also the one accessor path with nothing to bound it. Every
+        // other one is checked against `buffer.len()` a few lines below,
+        // because the data has to come from somewhere; a view-less accessor
+        // declares elements it does not carry, so there is no buffer to compare
+        // against and the count stands alone.
+        //
+        // Measured before this check existed: a 231-byte glTF declaring
+        // 500,000,000 VEC3 elements and no bufferView took **132 seconds** to
+        // be refused, and was refused for an unrelated reason — half a billion
+        // separate heap allocations, since this is a `Vec` per element, before
+        // anything looked at whether the file made sense.
         let Some(view_index) = accessor["bufferView"].as_u64() else {
+            if count > MAX_IMPLIED_ELEMENTS {
+                return Err(IronError::parse(
+                    "gltf",
+                    Location::Unknown,
+                    format!(
+                        "accessor {index} declares {count} elements with no bufferView, \
+                         above the {MAX_IMPLIED_ELEMENTS} limit for data a file does not carry"
+                    ),
+                ));
+            }
             return Ok(vec![vec![0.0; components]; count]);
         };
 
@@ -879,6 +913,58 @@ fn write_glb(json: &Value, binary: &[u8]) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use iron_geom::primitives;
+
+    /// Every accessor but one is bounded by the buffer it reads from. A
+    /// view-less accessor reads as zeros by definition, so it declares elements
+    /// the file does not carry and nothing limited it.
+    ///
+    /// Measured before the fix: this 231-byte document took **132 seconds** to
+    /// be refused, and then refused for an unrelated reason — half a billion
+    /// separate heap allocations, because the zero-fill is a `Vec` per element.
+    /// After: 837µs, refused for the actual reason.
+    ///
+    /// Found by auditing every allocation in the workspace whose size comes
+    /// from input, after the same defect turned up in three crates. This one
+    /// the fuzzers had not reached.
+    #[test]
+    fn a_viewless_accessor_cannot_declare_unbounded_elements() {
+        let json = r#"{"asset":{"version":"2.0"},
+          "accessors":[{"type":"VEC3","componentType":5126,"count":500000000}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+          "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}"#;
+
+        let started = std::time::Instant::now();
+        let error = GltfImporter::json()
+            .read(json.as_bytes(), &ImportContext::default())
+            .expect_err("an accessor declaring 500 million elements with no buffer was accepted");
+        let elapsed = started.elapsed();
+
+        let said = format!("{error}");
+        assert!(said.contains("no bufferView"), "{said}");
+        // The refusal must be cheap, not merely eventual. Generous enough not
+        // to be flaky on a loaded machine, and four orders of magnitude below
+        // what it cost before.
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "refusing took {elapsed:?}, which means it allocated first"
+        );
+    }
+
+    /// The limit must not reject a view-less accessor of an ordinary size,
+    /// which the specification defines and exporters do rely on.
+    #[test]
+    fn a_small_viewless_accessor_still_reads_as_zeros() {
+        let json = r#"{"asset":{"version":"2.0"},
+          "accessors":[{"type":"VEC3","componentType":5126,"count":3}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+          "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}"#;
+
+        let doc = GltfImporter::json()
+            .read(json.as_bytes(), &ImportContext::default())
+            .expect("a three-element view-less accessor was refused");
+        assert_eq!(doc.meshes[0].num_vertices(), 3);
+        assert_eq!(doc.meshes[0].positions[0], Vec3::new(0.0, 0.0, 0.0));
+    }
 
     fn cad_document() -> Document<f64> {
         // A Z-up millimetre part: the case the frame conversion exists for.

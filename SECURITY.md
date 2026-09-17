@@ -40,7 +40,11 @@ reach past the sandbox it was opened in:
   says about itself: see `format::reserve_for` in `iron-formats`, and the
   manifest-length check in `iron-store`'s `IgxReader::open`.
 - **Unbounded resource use** — memory or time — driven by a header field rather
-  than by the bytes present.
+  than by the bytes present. The rule the code follows: an allocation may be
+  sized by the input, never by the input's *claim about itself*. Where the file
+  carries the data, the size is checked against what is actually present; where
+  it does not — a zero-filled glTF accessor, a compressed block — there is
+  nothing to compare against and an absolute ceiling applies instead.
 - **Memory unsafety.** All eleven crates except `iron-ffi` carry
   `#![forbid(unsafe_code)]`, so this reduces to the C ABI surface.
 - **Path traversal** through any operation that names a file. With a

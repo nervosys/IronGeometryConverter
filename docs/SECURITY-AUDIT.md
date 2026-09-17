@@ -515,12 +515,63 @@ ask for memory", and those come apart exactly where it matters. Coverage said
 written at all — the measurement was right even where my reasoning about it was
 not.
 
+### 14. The pattern, and the sweep it finally prompted
+
+Three findings — 1, 8 and 13 — are the same defect in three crates: **a size the
+input asserts about itself, handed to an allocator.** Each was found by a
+different tool reaching a different place, and each fix was applied where it was
+found. `847d376` said `reserve_for` had been applied "uniformly"; uniformly meant
+`iron-formats`, and the defect was also in `iron-store`, twice.
+
+Waiting for a fourth tool to find the fourth instance is not a strategy. So
+every allocation in the workspace whose size is not a compile-time constant was
+reviewed by hand: 63 `with_capacity` sites and 60 `vec![_; n]` sites, filtered to
+those not sized from an existing collection's length, then each remaining one
+traced to where its size comes from.
+
+**One more defect, in glTF.** An accessor with no `bufferView` reads as zeros —
+the specification defines this, and exporters rely on it. Every other accessor is
+checked against `buffer.len()` before anything is allocated, because the bytes
+have to exist somewhere. A view-less accessor has no buffer to check against, so
+its count stood alone. Measured:
+
+```text
+231-byte file, accessor declaring 500,000,000 VEC3 elements, no bufferView
+before: 132 seconds, then refused for an unrelated reason
+after:  837 microseconds, refused for the actual reason
+```
+
+Worse in shape than the other three: the zero-fill is `vec![vec![0.0; n]; count]`
+— a separate heap allocation per element, half a billion of them. Now capped at
+2^24, matching the ceilings `iron-encode` already uses. Two tests: the bomb,
+refused in under five seconds rather than merely eventually, and an ordinary
+three-element view-less accessor still reading as zeros.
+
+**Everything else checked out**, which is worth stating as a result rather than
+leaving as silence:
+
+| Site | Why it is safe |
+|---|---|
+| `stl.rs` binary triangle count | compares `bytes.len()` against the declared size first — it always did |
+| `gltf.rs` buffered accessors | `needed > buffer.len()` before allocating |
+| `gltf.rs` `write_glb` | a writer, sized from data we produced |
+| `ply.rs` vertex attributes | sized from positions already parsed |
+| `codec.rs` positions/indices | `bytes.len() / stride` — derived from the input |
+| `iron-geom`, `iron-ops` | sized from meshes already in memory |
+| `iron-ontology` generator | sized from the schema, not from a file |
+
+The general rule, now stated in one place: **an allocation may be sized by the
+input, never by the input's claim about itself.** Where a file genuinely carries
+the data, compare against what is present. Where it does not — a zero-filled
+accessor, a decompressed block — there is nothing to compare against, and the
+bound has to be an absolute ceiling with its reasoning written down.
+
 ## Framework summary
 
 | Framework | Status |
 |---|---|
 | CVE / RustSec | 0 advisories, 52 crates. Now enforced by `cargo deny`. |
-| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10, 12 and 13). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
+| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10, 12, 13 and 14). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
 | NIST FIPS | Not FIPS-validated and does not claim to be. The one cryptographic primitive is named, with its limits, in `SECURITY.md`. |
 | CMMC 2.0 | CM.L2-3.4.2, IR.L2-3.6.1 and AC.L1-3.1.1 / AC.L2-3.1.3 addressed. The access-control and audit families are largely N/A to a library with no users, sessions, or network surface — an integrator inherits them, they are not satisfied here. |
 
@@ -538,6 +589,8 @@ not.
   `store_decode` — plus coverage measurement across them.
 - `Compression::decode` refuses a block that claims to expand past 256 MiB,
   instead of letting the file name the allocation (finding 13).
+- `gltf` bounds a view-less accessor's element count, and every input-sized
+  allocation in the workspace has now been reviewed by hand (finding 14).
 - `ply` refuses an element that declares one property name twice, instead of
   indexing one column by another's length (finding 12).
 - `write_seeds` builds a fuzz corpus from the project's own exporters, and
