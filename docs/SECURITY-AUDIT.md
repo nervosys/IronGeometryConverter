@@ -475,12 +475,52 @@ declaration is a different mechanism entirely. Guessing the input from the
 symptom and writing the test from the guess would have produced a passing test
 that never exercised the defect.
 
+### 13. An LZ4 block named its own allocation — fixed
+
+`Compression::decode` calls `lz4_flex::decompress_size_prepended`, which reads
+the uncompressed length from a **four-byte prefix inside the data** and passes
+it to `Vec::with_capacity`. Measured by the `store_decode` fuzz target from an
+eight-byte input:
+
+```text
+ERROR: libFuzzer: out-of-memory (malloc(3318351419))
+```
+
+3.3 GB, named by the file. Same shape as findings 1 and 8 — a size the input
+asserts about itself, driving an allocation — in the third crate it appears in.
+
+CWE-789 and CWE-409 (decompression bomb). Reachable through `IgxReader`, so
+through every host that opens an archive.
+
+Bounded by an absolute ceiling of 256 MiB per block rather than by a compression
+ratio. A tile defaults to 8,192 faces, whose positions come to roughly 600 KB,
+so the limit is some four hundred times the largest block this engine writes. A
+ratio bound was considered and rejected: LZ4's worst-case expansion is far
+larger than the 255:1 usually quoted, because a short match sequence can copy
+tens of kilobytes, so a ratio safe enough to stop this would reject legitimate
+data. An absolute cap needs no such argument. Three tests pin it — the bomb, an
+ordinary block still round-tripping, and the ceiling being inclusive.
+
+**How this was nearly missed is the part worth keeping.** Before writing the
+target I probed the same call by hand, timing it against declared sizes from
+1 MB to 4 GB. The times were 30µs, 51µs, 58µs — flat across a four-thousand-fold
+range — and I concluded it did not eagerly allocate. That was wrong. Windows
+reserves the pages without committing them, so the clock sees nothing; only an
+allocator that counts the request sees it. I had written the conclusion into a
+source comment before the fuzzer contradicted it.
+
+The general form: a timing probe answers "did this take long", not "did this
+ask for memory", and those come apart exactly where it matters. Coverage said
+`codec.rs` was at 0% under every existing target, which is why the target was
+written at all — the measurement was right even where my reasoning about it was
+not.
+
 ## Framework summary
 
 | Framework | Status |
 |---|---|
 | CVE / RustSec | 0 advisories, 52 crates. Now enforced by `cargo deny`. |
-| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10 and 12). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
+| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10, 12 and 13). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
 | NIST FIPS | Not FIPS-validated and does not claim to be. The one cryptographic primitive is named, with its limits, in `SECURITY.md`. |
 | CMMC 2.0 | CM.L2-3.4.2, IR.L2-3.6.1 and AC.L1-3.1.1 / AC.L2-3.1.3 addressed. The access-control and audit families are largely N/A to a library with no users, sessions, or network surface — an integrator inherits them, they are not satisfied here. |
 
@@ -494,8 +534,10 @@ that never exercised the defect.
   than wrapping them (finding 10).
 - `ImportContext::file_name` keeps the extension for detection, so the byte API
   and the path API agree about the same file (finding 11).
-- A third and fourth fuzz target — `read_named` and `postprocess_imported` —
-  plus coverage measurement across them.
+- Three more fuzz targets — `read_named`, `postprocess_imported` and
+  `store_decode` — plus coverage measurement across them.
+- `Compression::decode` refuses a block that claims to expand past 256 MiB,
+  instead of letting the file name the allocation (finding 13).
 - `ply` refuses an element that declares one property name twice, instead of
   indexing one column by another's length (finding 12).
 - `write_seeds` builds a fuzz corpus from the project's own exporters, and

@@ -22,6 +22,18 @@ pub enum Compression {
     Lz4,
 }
 
+/// The largest a single compressed block may claim to expand to.
+///
+/// Blocks here are chunks and tiles, not whole models — the point of the
+/// container is that a model too large to hold is read a tile at a time. A tile
+/// defaults to 8,192 faces, whose positions come to roughly 600 KB, so 256 MiB
+/// is some four hundred times the largest block this engine writes.
+///
+/// It is a backstop against a hostile archive, not a tuning parameter. A
+/// legitimate block that hits it means the writer changed, and that is worth a
+/// failing test rather than a silently raised limit.
+const MAX_DECOMPRESSED: usize = 256 * 1024 * 1024;
+
 impl Compression {
     pub fn encode(self, bytes: &[u8]) -> Vec<u8> {
         match self {
@@ -33,8 +45,37 @@ impl Compression {
     pub fn decode(self, bytes: &[u8]) -> Result<Vec<u8>> {
         match self {
             Self::None => Ok(bytes.to_vec()),
-            Self::Lz4 => lz4_flex::decompress_size_prepended(bytes)
-                .map_err(|e| IronError::internal(format!("lz4 decode failed: {e}"))),
+            Self::Lz4 => {
+                // The uncompressed length is a four-byte prefix *inside the
+                // data*, and `decompress_size_prepended` hands it straight to
+                // `Vec::with_capacity`. That is the same shape as the parser
+                // bombs in `format::reserve_for`: a size the file asserts about
+                // itself, driving an allocation.
+                //
+                // Measured: an eight-byte archive payload requested
+                // `malloc(3318351419)` — 3.3 GB. It was not obvious by
+                // inspection, because on Windows the reservation is lazily
+                // committed and so returns in microseconds; a hand probe timing
+                // the call saw nothing. The fuzzer's allocator did.
+                //
+                // Bounded by an absolute ceiling rather than a compression
+                // ratio. LZ4's worst-case expansion is far larger than the 255:1
+                // often quoted — a short match sequence can copy tens of
+                // kilobytes — so a ratio cheap enough to be safe would reject
+                // legitimate data. An absolute cap needs no such argument.
+                if bytes.len() >= 4 {
+                    let declared =
+                        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+                    if declared > MAX_DECOMPRESSED {
+                        return Err(IronError::internal(format!(
+                            "compressed block declares {declared} bytes uncompressed, \
+                             above the {MAX_DECOMPRESSED}-byte limit for one block"
+                        )));
+                    }
+                }
+                lz4_flex::decompress_size_prepended(bytes)
+                    .map_err(|e| IronError::internal(format!("lz4 decode failed: {e}")))
+            }
         }
     }
 
@@ -284,6 +325,60 @@ fn read_f32(bytes: &[u8], at: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An LZ4 block carries its uncompressed length in a four-byte prefix, and
+    /// `decompress_size_prepended` passes that straight to `Vec::with_capacity`.
+    /// A hostile archive therefore names the allocation.
+    ///
+    /// Measured by the `store_decode` fuzz target, from an **eight-byte** input:
+    ///
+    /// ```text
+    /// ERROR: libFuzzer: out-of-memory (malloc(3318351419))
+    /// ```
+    ///
+    /// 3.3 GB. Worth recording how it was missed: a hand-written probe timed
+    /// this call against claims from 1 MB to 4 GB and saw 30µs to 58µs — flat —
+    /// and concluded there was no allocation. There was. Windows reserves the
+    /// pages without committing them, so the clock says nothing; only an
+    /// allocator that counts the request sees it.
+    #[test]
+    fn a_block_claiming_more_than_the_limit_is_refused_before_allocating() {
+        let mut bomb = 0xC5CA_063Bu32.to_le_bytes().to_vec();
+        bomb.extend_from_slice(&[0x3b; 4]);
+
+        let error = Compression::Lz4
+            .decode(&bomb)
+            .expect_err("an 8-byte block claiming 3.3 GB was accepted");
+        let said = format!("{error}");
+        assert!(said.contains("above the"), "{said}");
+    }
+
+    /// The limit must not reject what the engine itself writes, or it would be
+    /// trading a denial of service for a broken container.
+    #[test]
+    fn an_ordinary_block_still_round_trips() {
+        let payload: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let encoded = Compression::Lz4.encode(&payload);
+        assert!(encoded.len() < payload.len(), "the sample should compress");
+        assert_eq!(Compression::Lz4.decode(&encoded).unwrap(), payload);
+    }
+
+    /// A block right at the ceiling is allowed; one byte past it is not. Pinned
+    /// because an off-by-one here is the difference between a backstop and a
+    /// surprise.
+    #[test]
+    fn the_limit_is_a_ceiling_not_a_fence() {
+        let at = (MAX_DECOMPRESSED as u32).to_le_bytes().to_vec();
+        let over = (MAX_DECOMPRESSED as u32 + 1).to_le_bytes().to_vec();
+
+        // Both are malformed streams, so both fail — but for different reasons,
+        // and the reason is the whole point.
+        let at_error = format!("{}", Compression::Lz4.decode(&at).unwrap_err());
+        let over_error = format!("{}", Compression::Lz4.decode(&over).unwrap_err());
+
+        assert!(!at_error.contains("above the"), "{at_error}");
+        assert!(over_error.contains("above the"), "{over_error}");
+    }
 
     fn sample() -> Vec<Vec3<f64>> {
         vec![

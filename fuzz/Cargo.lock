@@ -127,6 +127,7 @@ dependencies = [
  "arbitrary",
  "iron-core",
  "iron-formats",
+ "iron-store",
  "libfuzzer-sys",
 ]
 

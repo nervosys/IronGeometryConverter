@@ -16,6 +16,7 @@ cargo +nightly fuzz run read_detected   -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run read_as_format  -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run read_named      -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run postprocess_imported -- -max_total_time=300 -max_len=65536
+cargo +nightly fuzz run store_decode    -- -max_total_time=300 -max_len=65536
 ```
 
 Without `-max_total_time` a run continues until it finds something or you stop
@@ -76,6 +77,7 @@ cargo +nightly fuzz cmin read_detected
 cargo +nightly fuzz cmin read_as_format
 cargo +nightly fuzz cmin read_named
 cargo +nightly fuzz cmin postprocess_imported
+cargo +nightly fuzz cmin store_decode
 ```
 
 This is not housekeeping you can skip on this platform. A corpus left to grow
@@ -166,7 +168,7 @@ the three reader targets had collectively been over for tens of minutes. A new
 target brings a new corpus and a different route into the same code, which is
 worth something regardless of what it was pointed at.
 
-## The four targets
+## The five targets
 
 **`read_detected`** feeds arbitrary bytes to `Registry::read`, which sniffs the
 format and dispatches. This is the real front door, so a crash here is reachable
@@ -179,6 +181,17 @@ its whole budget guessing headers. It is not an artificial entry point:
 `read_as` is public, the CLI exposes it as a format override, and a user who
 picks the wrong entry in an importer dialog arrives here with a file the parser
 never expected.
+
+**`store_decode`** goes at the storage codec directly: LZ4 decompression,
+position decoding including the quantised form whose bounding box travels in the
+file, and index decoding. Coverage is why it exists — `codec.rs`, `chunk.rs` and
+`tile.rs` were at **0%** under every reader target, because a mutated archive
+almost never gets past its manifest and so nothing downstream of the header ever
+runs. Downstream of the header is where the compressed payload is. It found
+finding 13 on its first run, from an eight-byte input.
+
+It takes no seed corpus: its inputs are raw encoded buffers rather than files,
+and `write_seeds` produces files.
 
 **`postprocess_imported`** parses arbitrary bytes and then runs a pipeline of
 post-processing steps over the result — welding, triangulating, unifying

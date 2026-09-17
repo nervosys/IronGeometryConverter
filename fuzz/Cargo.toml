@@ -18,6 +18,8 @@ arbitrary = { version = "1", features = ["derive"] }
 iron-formats = { path = "../crates/iron-formats" }
 # For `CoordinateFrame`, which the post-processing pipeline converts into.
 iron-core = { path = "../crates/iron-core" }
+# For the storage codec: the payload inside an IGX archive.
+iron-store = { path = "../crates/iron-store" }
 
 [[bin]]
 name = "read_detected"
@@ -43,6 +45,13 @@ bench = false
 [[bin]]
 name = "postprocess_imported"
 path = "fuzz_targets/postprocess_imported.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store_decode"
+path = "fuzz_targets/store_decode.rs"
 test = false
 doc = false
 bench = false
