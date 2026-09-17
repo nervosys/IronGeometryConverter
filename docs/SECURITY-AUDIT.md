@@ -566,6 +566,51 @@ the data, compare against what is present. Where it does not — a zero-filled
 accessor, a decompressed block — there is nothing to compare against, and the
 bound has to be an absolute ceiling with its reasoning written down.
 
+### 15. The other two classes, swept the same way
+
+Findings 9 and 10 were arithmetic overflow on file-supplied values; finding 12
+was indexing one array by another's length. Having swept the allocation class in
+finding 14, the same was done for these two rather than waiting.
+
+**Arithmetic.** Multiplications on parsed counts across `iron-formats` and
+`iron-store` came to one site not already saturating: binary STL's
+`BINARY_HEADER + 4 + count * BINARY_TRIANGLE`, the very check that bounds the
+triangle count against the file length. On a 64-bit target it cannot overflow —
+`u32::MAX * 50` is about 2.1e11 and fits — so this is **not** a live defect here.
+It is a live defect on a 32-bit one, where the product wraps, `bytes.len() <
+expected` then passes, and the loop indexes past the end of the file.
+`iron-ffi` is a C ABI whose word size the host chooses, so "we only build
+64-bit" is not a property of this code. Now saturating, which costs nothing on
+the platforms that were already safe.
+
+**Indexing.** File-supplied indices are bounded by `Mesh::validate`, which
+refuses an index past the vertex count. The question is therefore not whether
+the check exists but whether every reader calls it — and one did not.
+`igx.rs` had **zero** `validate()` calls where every other importer had at least
+one, and `Document::add_mesh_node` does not validate on their behalf. An `.igx`
+is this engine's own format, which is exactly why the omission was easy to miss:
+a file being ours says nothing about who wrote the copy being opened.
+
+The consequence was measured on a mesh whose index points past its vertices:
+
+```text
+panicked at mesh.rs:144: index out of bounds: the len is 3 but the index is 99
+```
+
+**What is not established**, stated rather than glossed: a hostile archive
+carrying such an index was not constructed. The public writer refuses that mesh
+before writing — which is how the panic above was observed — so demonstrating
+the hole end to end would mean hand-assembling the container, and that was not
+done. What is established is that the guard every other importer applies was
+absent here, that the guard now runs, and that a valid archive still round-trips
+past it. The reader-side fix is one line and the argument for it does not depend
+on the demonstration.
+
+Three classes swept, three more defects, none of them found by five fuzz targets
+over tens of minutes. Fuzzing and reading find different things: mutation is
+poor at *absence* — a missing `bufferView`, a missing `validate()` — and reading
+is poor at the arithmetic interactions fuzzing walks straight into.
+
 ## Framework summary
 
 | Framework | Status |
@@ -591,6 +636,8 @@ bound has to be an absolute ceiling with its reasoning written down.
   instead of letting the file name the allocation (finding 13).
 - `gltf` bounds a view-less accessor's element count, and every input-sized
   allocation in the workspace has now been reviewed by hand (finding 14).
+- Binary STL's size check is saturating, and the IGX reader validates the mesh
+  it produces as every other importer does (finding 15).
 - `ply` refuses an element that declares one property name twice, instead of
   indexing one column by another's length (finding 12).
 - `write_seeds` builds a fuzz corpus from the project's own exporters, and

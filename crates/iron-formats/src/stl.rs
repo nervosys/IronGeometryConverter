@@ -66,7 +66,19 @@ impl Importer for StlBinaryImporter {
             bytes[BINARY_HEADER + 3],
         ]) as usize;
 
-        let expected = BINARY_HEADER + 4 + count * BINARY_TRIANGLE;
+        // Saturating, so the guard below cannot be walked past by wrapping.
+        //
+        // On a 64-bit target this changes nothing: `u32::MAX * 50` is about
+        // 2.1e11 and fits easily. On a 32-bit one it is the whole difference —
+        // the product wraps to something small, `bytes.len() < expected` then
+        // passes, and the loop afterwards indexes far past the end of the file.
+        // `iron-ffi` is a C ABI that a host chooses the word size of, so "we
+        // only build 64-bit" is not a property of this code.
+        //
+        // The same shape as findings 9 and 10 in docs/SECURITY-AUDIT.md: a
+        // bounds check that computes its bound by wrapping is not a bounds
+        // check.
+        let expected = BINARY_HEADER + 4 + count.saturating_mul(BINARY_TRIANGLE);
         if bytes.len() < expected {
             // Worth being precise: a truncated download and a file whose count
             // field is wrong look identical otherwise, and the numbers say which.

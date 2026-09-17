@@ -71,6 +71,14 @@ impl IgxImporter {
         combined.name = context.object_name();
 
         if combined.num_vertices() > 0 {
+            // Every other importer in this crate validates before handing the
+            // mesh over; this one did not, and `add_mesh_node` does not do it
+            // for them. An `.igx` is this engine's own format, which is exactly
+            // why the omission was easy to miss — but a file being ours says
+            // nothing about who wrote the copy now being opened. A tile whose
+            // indices point past its vertices would reach the document
+            // unchecked and panic in whatever touched it first.
+            combined.validate()?;
             document.add_mesh_node(combined, None)?;
         }
         document.record(
