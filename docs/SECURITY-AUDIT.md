@@ -245,6 +245,7 @@ Measured, each after the fixes it prompted, with no panic, abort or hang:
 | `read_detected` | 68 seeds | 66,570 | 421 s | 5,786 |
 | `read_detected` | seeded, grown | 178,463 | 1,801 s | 6,162 |
 | `read_as_format` | seeded, minimised | 273,697 | 301 s | 2,445 |
+| `read_named` | 68 seeds | 218,438 | 301 s | — |
 
 The half-hour `read_detected` run is the longest so far and found nothing, which
 is the first result here that is worth anything as reassurance rather than as a
@@ -289,6 +290,19 @@ re-seeded after libFuzzer has grown them — 906 entries for one target here,
 2,870 for the other — so the guard reported a collision that was not there and
 failed on the ordinary case. It had been written against the situation in front
 of me, a directory I had just deleted, and not against the one it would meet.
+
+Coverage is measured now, which this section previously listed as missing.
+`cargo fuzz coverage` with `llvm-cov report` gives line coverage per parser, and
+doing it immediately produced finding 11 — a third of the OBJ importer had never
+executed under any target. It also shows the three targets are complementary
+rather than ranked: `read_detected` reaches STEP and USDA best, `read_as_format`
+reaches point clouds best, `read_named` reaches OBJ at all. `fuzz/README.md`
+carries the table.
+
+`postprocess.rs` sits at 0% under all three. That is honest rather than
+alarming — no post-processing step is enabled by a default `ImportContext`, so
+nothing in the harness calls it — but it is a real hole, and closing it needs a
+target that varies the import options rather than the bytes. Not written.
 
 What this still does **not** amount to: a local run of minutes is a smoke test,
 not assurance. There are no continuous runs, no CI, and no coverage measurement.
@@ -385,6 +399,42 @@ refuses the value and quotes what was actually there. Its test asserts the
 message contains `-1` *and* does not contain `4294967295` — a fix that merely
 moved the wrapped number somewhere else would pass a weaker test.
 
+### 11. Two public APIs disagreed about the same file — fixed
+
+Found by measuring fuzz coverage, which is a different way of finding things
+than reading or fuzzing and worth distinguishing. Nothing crashed. The numbers
+just looked wrong: `obj.rs` sat at **1.4% line coverage** under `read_detected`
+while `ply.rs` and `off.rs` were at 77% and 80%.
+
+The cause is that OBJ carries no signature, so detection can only identify it
+from the extension — and `ImportContext::for_path` kept the file *stem*, while
+`Registry::read` built its detection hint from that. The extension had been
+thrown away before detection ever ran. Measured:
+
+```text
+read_path("model.obj")             -> detected Obj
+for_path("model.obj") + read(bytes) -> ERROR: no recognised signature and
+                                       no extension to fall back on
+```
+
+Same bytes, same filename, two public APIs, different answers. No caller in this
+repository hits the combination — everything goes through `read_path` — so this
+is a latent trap for an integrator using the byte API, which is exactly what a
+plugin holding a host's in-memory buffer would do. Severity is low; that it went
+unnoticed is the interesting part, because a third of an importer had never
+executed and no test had ever said so.
+
+`ImportContext` now carries `file_name` alongside `name`. They are separate
+because they want different things from the same path: `name` is what the
+imported object gets called and nobody wants a mesh called `bracket.obj`, while
+detection is helpless without the extension. The regression test asserts the two
+APIs agree, rather than asserting either one alone.
+
+A third fuzz target, `read_named`, supplies a filename so the normal case — the
+CLI, the plugins and the MCP server all arrive with a path — is actually fuzzed.
+It took `obj.rs` from 1.4% to **48.9%** in one five-minute run, and it exercises
+the disagreement path where the bytes say one format and the name says another.
+
 ## Framework summary
 
 | Framework | Status |
@@ -402,6 +452,9 @@ moved the wrapped number somewhere else would pass a weaker test.
   guard that is meant to reject it (finding 9).
 - `usda` sums face counts in `u64` and refuses negative ones by name rather
   than wrapping them (finding 10).
+- `ImportContext::file_name` keeps the extension for detection, so the byte API
+  and the path API agree about the same file (finding 11).
+- A third fuzz target, `read_named`, plus coverage measurement over all three.
 - `write_seeds` builds a fuzz corpus from the project's own exporters, and
   checks its tally against the distinct names it wrote so a collision cannot
   pass unnoticed.

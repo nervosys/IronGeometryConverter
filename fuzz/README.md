@@ -12,8 +12,9 @@ Needs nightly and `cargo-fuzz` (`cargo install cargo-fuzz`):
 
 ```sh
 cd fuzz
-cargo +nightly fuzz run read_detected  -- -max_total_time=300 -max_len=65536
-cargo +nightly fuzz run read_as_format -- -max_total_time=300 -max_len=65536
+cargo +nightly fuzz run read_detected   -- -max_total_time=300 -max_len=65536
+cargo +nightly fuzz run read_as_format  -- -max_total_time=300 -max_len=65536
+cargo +nightly fuzz run read_named      -- -max_total_time=300 -max_len=65536
 ```
 
 Without `-max_total_time` a run continues until it finds something or you stop
@@ -53,6 +54,7 @@ writers:
 
 ```sh
 cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_detected
+cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_named
 ```
 
 That writes a valid file per writable format across four documents — triangles,
@@ -70,6 +72,7 @@ directory as it works, and the seeds simply get overwritten with themselves.
 ```sh
 cargo +nightly fuzz cmin read_detected
 cargo +nightly fuzz cmin read_as_format
+cargo +nightly fuzz cmin read_named
 ```
 
 This is not housekeeping you can skip on this platform. A corpus left to grow
@@ -103,7 +106,53 @@ they decode as some format with the body slightly shortened — but it is a weak
 seed than it looks, which is worth knowing rather than assuming the corpus does
 more than it does.
 
-## The two targets
+## Measuring what the fuzzing actually reaches
+
+```sh
+rustup component add llvm-tools --toolchain nightly
+cargo +nightly fuzz coverage read_named --target-dir /some/large/disk/irongeometry-fuzzcov
+
+LLVM=~/.rustup/toolchains/nightly-<host>/lib/rustlib/<host>/bin
+"$LLVM/llvm-cov" report <the built binary> \
+  -instr-profile=fuzz/coverage/read_named/coverage.profdata \
+  -ignore-filename-regex='(\.cargo|\.rustup|registry|toolchains)'
+```
+
+Pass `--target-dir` explicitly: `cargo fuzz coverage` **ignores
+`CARGO_TARGET_DIR`** and will put a couple of hundred megabytes next to the
+manifest without mentioning it.
+
+Do this, rather than trusting that a target which runs is a target which
+reaches. Measuring it here immediately showed `obj.rs` at **1.4% line coverage
+under `read_detected`** while `ply.rs` and `off.rs` were at 77% and 80% — OBJ
+carries no signature, so with no filename it was not merely hard to reach but
+unreachable, and a third of the importer had never executed. That is what
+`read_named` exists to fix.
+
+The same numbers show why there is more than one target rather than one
+"better" one. They are complementary, not ranked:
+
+Line coverage of each parser, five minutes per target against a seeded corpus:
+
+| | `read_detected` | `read_as_format` | `read_named` |
+|---|---|---|---|
+| `obj.rs` | 1.4% | 37.4% | **48.9%** |
+| `step.rs` | 54.1% | 2.7% | 54.4% |
+| `usda.rs` | 74.7% | 5.6% | 39.4% |
+| `ply.rs` | 76.8% | 14.3% | 33.2% |
+| `points.rs` | 41.3% | 79.9% | 44.6% |
+| `off.rs` | 80.1% | 30.5% | 78.7% |
+| `dxf.rs` | 10.2% | 31.0% | 23.6% |
+| `format.rs` (detection) | 58.2% | 10.6% | 65.1% |
+
+No column dominates. Run all three.
+
+`postprocess.rs` sits at 0% in both, which is honest rather than alarming: no
+post-processing step is enabled by a default `ImportContext`, so nothing here
+calls it. It is a genuine hole, and closing it needs a target that varies the
+import options rather than the bytes.
+
+## The three targets
 
 **`read_detected`** feeds arbitrary bytes to `Registry::read`, which sniffs the
 format and dispatches. This is the real front door, so a crash here is reachable
@@ -117,9 +166,16 @@ its whole budget guessing headers. It is not an artificial entry point:
 picks the wrong entry in an importer dialog arrives here with a file the parser
 never expected.
 
-Its format list is written out with no wildcard arm, so a format added to
-`Format` without a line there fails to compile rather than going quietly
-unfuzzed.
+**`read_named`** supplies a filename with the extension chosen from the input
+and goes through `Registry::read`. This is the normal case — the CLI, the
+plugins and the MCP server all arrive with a path — and it is the only way to
+reach a format that carries no signature at all. It also exercises the
+disagreement path, where the bytes say one thing and the name says another; the
+rule the engine holds there is that the bytes win.
+
+The format and extension lists in `read_as_format` and `read_named` are written
+out with no wildcard arm, so a format added to `Format` without a line there
+fails to compile rather than going quietly unfuzzed.
 
 ## What counts as a finding
 

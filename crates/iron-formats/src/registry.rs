@@ -25,8 +25,21 @@ use std::sync::Arc;
 pub struct ImportContext {
     /// Directory to resolve sidecar files against, if there is one.
     pub base_dir: Option<PathBuf>,
-    /// The original filename, used for naming the imported object.
+    /// The original filename *stem*, used for naming the imported object.
     pub name: Option<String>,
+    /// The original filename with its extension, used only to detect the format.
+    ///
+    /// Separate from `name` because the two want different things from the same
+    /// path. `name` is what the object gets called, and nobody wants a mesh
+    /// called `bracket.obj`; detection needs the extension and is helpless
+    /// without it for the formats that carry no signature.
+    ///
+    /// Collapsing them cost real behaviour: `read_path` detected an OBJ file
+    /// correctly while `for_path` followed by `read` refused the identical
+    /// bytes — "no recognised signature and no extension to fall back on" —
+    /// because the stem had already thrown the extension away. Two public APIs
+    /// gave different answers for the same file.
+    pub file_name: Option<String>,
     /// The frame to assume when the file declares none.
     ///
     /// A *fallback*, not an override. Several formats record no units at all —
@@ -44,6 +57,10 @@ impl ImportContext {
             base_dir: path.parent().map(Path::to_path_buf),
             name: path
                 .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string),
+            file_name: path
+                .file_name()
                 .and_then(|s| s.to_str())
                 .map(str::to_string),
             assume_frame: None,
@@ -227,7 +244,14 @@ impl Registry {
 
     /// Detect the format of `bytes` and read them.
     pub fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<(Document<f64>, Detection)> {
-        let hint = context.name.as_ref().map(PathBuf::from);
+        // `file_name` first: it still has the extension, which is the only way
+        // in for a format that carries no signature. `name` is the fallback for
+        // a caller that set it by hand, where it may well be a whole filename.
+        let hint = context
+            .file_name
+            .as_ref()
+            .or(context.name.as_ref())
+            .map(PathBuf::from);
         let detection = detect(bytes, hint.as_deref())?;
         Ok((self.read_as(detection.format, bytes, context)?, detection))
     }
@@ -323,6 +347,34 @@ impl Registry {
 mod tests {
     use super::*;
     use iron_geom::primitives;
+
+    /// An OBJ carries no signature, so the extension is the only way to
+    /// recognise it. `ImportContext::for_path` kept only the file *stem*, and
+    /// `Registry::read` built its detection hint from that — so the same bytes
+    /// that `read_path` read happily were refused through the byte API with
+    /// "no recognised signature and no extension to fall back on".
+    ///
+    /// Found by measuring fuzz coverage rather than by reading: `obj.rs` sat at
+    /// 1.4% line coverage while its neighbours were at 55–80%, because the
+    /// fuzz target used `Registry::read` and could not reach the parser at all.
+    ///
+    /// Two public APIs disagreeing about the same file is the defect. The test
+    /// asserts they agree, rather than asserting either one in isolation.
+    #[test]
+    fn the_byte_api_and_the_path_api_detect_the_same_file_alike() {
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let registry = Registry::with_builtins();
+
+        let context = ImportContext::for_path(Path::new("bracket.obj"));
+        let (_, detected) = registry
+            .read(obj, &context)
+            .expect("an OBJ named `.obj` was refused through the byte API");
+        assert_eq!(detected.format, Format::Obj);
+
+        // And the object is still named for the stem, not the whole filename —
+        // the reason the two fields exist separately.
+        assert_eq!(context.object_name(), "bracket");
+    }
 
     struct NullImporter;
     impl Importer for NullImporter {

@@ -31,6 +31,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "read_named"
+path = "fuzz_targets/read_named.rs"
+test = false
+doc = false
+bench = false
+
 # Fuzzing an unoptimised parser mostly measures the debug build. Keep the
 # release profile's overflow checks, though: an arithmetic overflow that wraps
 # silently is exactly the kind of bug a fuzzer should be catching here, and a
