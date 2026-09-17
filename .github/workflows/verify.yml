@@ -65,12 +65,12 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
-      # Not `-D warnings`: the workspace carries a handful of cosmetic style
-      # lints, and failing on those would train people to stop reading the
-      # output. The standard this project holds is zero clippy *errors*, which
-      # is what a bare run enforces.
+      # `-D warnings` now, which it could not be when this file was written: the
+      # workspace then carried twenty-six cosmetic lints the loose gate printed
+      # and walked past. That was finding 6 of the security audit — a lint that
+      # warns and is ignored enforces nothing — and the lints are gone.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
   bindings:
     name: bindings and plugins

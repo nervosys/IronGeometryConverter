@@ -436,6 +436,29 @@ and it failed the same way inside this very audit: the strict lint gate was
 verified clean, a test was written afterwards that broke it, and the claim went
 into a commit message unmeasured.
 
-The obvious next step is making these run without being remembered. The user
-has asked that CI be left alone, so that is a decision to take later rather than
-an oversight to correct.
+The local half of that is now done. `scripts/verify.sh` runs every gate in one
+command — strict clippy, the test suite, `cargo deny`, and with `--full` the
+slow conformance test, `cargo audit` and a sixty-second fuzz smoke — and
+`scripts/hooks/pre-push` runs the fast set before anything leaves the machine.
+The fast set takes about two minutes, which is the constraint that decides what
+belongs in it.
+
+Three properties of that hook matter more than its existence:
+
+- It is **opt-in**, installed by `scripts/install-hooks.sh` rather than arriving
+  with a clone. A hook that appears without being asked for is a hook people
+  learn to bypass by reflex.
+- It is **bypassable** with `git push --no-verify`, because a gate that cannot
+  be bypassed gets bypassed permanently, by being deleted.
+- It **reports every gate** rather than stopping at the first failure, since the
+  second failure is often what explains the first.
+
+Both paths were exercised rather than assumed: the gates pass in 123 seconds,
+and against a stubbed failing `cargo` all three report FAIL and the hook exits
+non-zero.
+
+What remains is the part that cannot be done locally — running the gates on a
+machine that is not the author's, which is what caught nothing for as long as
+the Unreal plugin shipped unable to build. `.github/workflows/verify.yml` exists
+for that and has never completed a run. The user has asked that CI be left
+alone, so it stays a decision to take rather than an oversight to correct.

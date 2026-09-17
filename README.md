@@ -444,6 +444,8 @@ to learn and neither is obvious:
   and what is still open
 - [Fuzzing](fuzz/README.md) — running the importer fuzz targets, and what
   counts as a finding
+- [Scripts](scripts/README.md) — `verify.sh`, every gate in one command, and
+  the opt-in pre-push hook that runs it
 - [Security policy](SECURITY.md) — how to report a vulnerability
 
 ## Lineage

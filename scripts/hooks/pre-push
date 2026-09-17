@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#
+# Run the fast gates before anything leaves this machine.
+#
+# Installed by scripts/install-hooks.sh, which is a thing you run on purpose —
+# a hook that appears without being asked for is a hook people disable.
+#
+# To push past a failure once, without uninstalling:
+#
+#   git push --no-verify
+#
+# That escape hatch is deliberate. A gate that cannot be bypassed gets bypassed
+# permanently, by being removed.
+
+set -u
+
+repo="$(git rev-parse --show-toplevel)"
+
+if [ ! -x "$repo/scripts/verify.sh" ] && [ ! -f "$repo/scripts/verify.sh" ]; then
+  echo "pre-push: scripts/verify.sh is missing; skipping rather than blocking" >&2
+  exit 0
+fi
+
+echo "pre-push: running the fast gates (scripts/verify.sh)"
+echo "          --no-verify skips this if you need to push anyway"
+
+if bash "$repo/scripts/verify.sh"; then
+  exit 0
+fi
+
+cat >&2 <<'EOF'
+
+pre-push: a gate failed, so nothing was pushed.
+
+Fix it, or push with --no-verify if you have a reason to. Run
+`scripts/verify.sh --full` for the slower checks this hook leaves out.
+EOF
+exit 1
