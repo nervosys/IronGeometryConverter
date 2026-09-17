@@ -15,6 +15,7 @@ cd fuzz
 cargo +nightly fuzz run read_detected   -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run read_as_format  -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run read_named      -- -max_total_time=300 -max_len=65536
+cargo +nightly fuzz run postprocess_imported -- -max_total_time=300 -max_len=65536
 ```
 
 Without `-max_total_time` a run continues until it finds something or you stop
@@ -55,6 +56,7 @@ writers:
 ```sh
 cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_detected
 cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_named
+cargo run -p iron-formats --example write_seeds -- fuzz/corpus/postprocess_imported
 ```
 
 That writes a valid file per writable format across four documents — triangles,
@@ -73,10 +75,13 @@ directory as it works, and the seeds simply get overwritten with themselves.
 cargo +nightly fuzz cmin read_detected
 cargo +nightly fuzz cmin read_as_format
 cargo +nightly fuzz cmin read_named
+cargo +nightly fuzz cmin postprocess_imported
 ```
 
 This is not housekeeping you can skip on this platform. A corpus left to grow
-reached about 4,000 entries here, and after that `cargo fuzz run` exited
+crosses a threshold — somewhere above roughly 1,400 entries for one target and
+4,000 for another, so it is not a fixed count — and after that `cargo fuzz run`
+exited
 **1 immediately after `INITED`, printing nothing at all** — no panic, no
 sanitizer report, no artifact, no `Done` line. It reads exactly like a crash
 with the message swallowed, and it is not one:
@@ -88,8 +93,10 @@ with the message swallowed, and it is not one:
 
 So the trigger is the size or shape of the grown corpus, not the parsers. The
 underlying cause is not isolated — what is established is the reproduction and
-the remedy. Budget for it: `cmin` took a few minutes here and roughly halved
-both corpora.
+the remedy, and that the threshold is not a constant: `postprocess_imported`
+hit it at 1,416 entries where `read_as_format` had run happily past 3,000.
+Budget for it: `cmin` takes a few minutes and roughly halves a corpus
+(5,306→1,988, 3,997→1,692, 2,244→1,142 here), keeping the coverage.
 
 The reason to write this down is that the failure mimics a finding. Anyone who
 sees a silent exit 1 and a log that stops mid-progress will reasonably assume
@@ -145,14 +152,21 @@ Line coverage of each parser, five minutes per target against a seeded corpus:
 | `dxf.rs` | 10.2% | 31.0% | 23.6% |
 | `format.rs` (detection) | 58.2% | 10.6% | 65.1% |
 
-No column dominates. Run all three.
+No column dominates. Run all of them.
 
-`postprocess.rs` sits at 0% in both, which is honest rather than alarming: no
-post-processing step is enabled by a default `ImportContext`, so nothing here
-calls it. It is a genuine hole, and closing it needs a target that varies the
-import options rather than the bytes.
+`postprocess.rs` sat at 0% under all three reader targets, because no
+post-processing step is enabled by a default `ImportContext` and so nothing that
+merely reads a file calls any of it. `postprocess_imported` closes that hole: it
+parses arbitrary bytes and then applies a pipeline whose steps come from the
+input too.
 
-## The three targets
+It earned its place on its first run, and not where it was aimed. It found an
+index-out-of-bounds panic in the PLY *parser* — finding 12 in the audit — that
+the three reader targets had collectively been over for tens of minutes. A new
+target brings a new corpus and a different route into the same code, which is
+worth something regardless of what it was pointed at.
+
+## The four targets
 
 **`read_detected`** feeds arbitrary bytes to `Registry::read`, which sniffs the
 format and dispatches. This is the real front door, so a crash here is reachable
@@ -165,6 +179,15 @@ its whole budget guessing headers. It is not an artificial entry point:
 `read_as` is public, the CLI exposes it as a format override, and a user who
 picks the wrong entry in an importer dialog arrives here with a file the parser
 never expected.
+
+**`postprocess_imported`** parses arbitrary bytes and then runs a pipeline of
+post-processing steps over the result — welding, triangulating, unifying
+winding, generating normals, converting frames. A pipeline is a caller's choice
+rather than the file's, so the steps come from the input in order to reach the
+code, while the *geometry* those steps operate on still comes from a parser.
+Degenerate faces, zero-area triangles and NaN positions arrive the way they
+would in the field. An `Err` is a fine answer here too: `Validate` is a step
+whose entire job is to fail on a bad document.
 
 **`read_named`** supplies a filename with the extension chosen from the input
 and goes through `Registry::read`. This is the normal case — the CLI, the

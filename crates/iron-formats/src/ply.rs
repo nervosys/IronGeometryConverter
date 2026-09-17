@@ -116,6 +116,32 @@ struct Header {
     data_start: usize,
 }
 
+/// Two properties of one element may not share a name.
+///
+/// The value columns are looked up by name, so a repeated name means every
+/// declaration after the first writes into the *same* column: `x` declared
+/// twice collects two values per row while `y` and `z` collect one each. The
+/// positions loop then ran over the longer column and indexed the shorter ones,
+/// which is an index-out-of-bounds panic reachable from a file.
+///
+/// Caught here, where the file is actually wrong, rather than later where only
+/// the symptom is visible. The length check in `read` stays as a backstop.
+fn reject_duplicate(element: &Element, name: &str, line: usize) -> Result<()> {
+    if element.properties.iter().any(|p| p.name == name) {
+        return Err(IronError::parse(
+            "ply",
+            Location::Line(line),
+            format!(
+                "element `{}` declares a property named `{name}` twice; \
+                 the columns are addressed by name, so the second would \
+                 overwrite the first",
+                element.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn parse_header(bytes: &[u8]) -> Result<Header> {
     let text = String::from_utf8_lossy(bytes);
     let mut encoding = None;
@@ -183,8 +209,10 @@ fn parse_header(bytes: &[u8]) -> Result<Header> {
                             "a list property needs a count type and an item type",
                         ));
                     };
+                    let name = words.get(4).unwrap_or(&"list").to_string();
+                    reject_duplicate(element, &name, number + 1)?;
                     element.properties.push(Property {
-                        name: words.get(4).unwrap_or(&"list").to_string(),
+                        name,
                         kind: item_type,
                         list_count: Some(count_type),
                     });
@@ -196,8 +224,10 @@ fn parse_header(bytes: &[u8]) -> Result<Header> {
                             format!("unrecognised property type `{}`", words.get(1).unwrap_or(&"")),
                         )
                     })?;
+                    let name = words.get(2).unwrap_or(&"property").to_string();
+                    reject_duplicate(element, &name, number + 1)?;
                     element.properties.push(Property {
-                        name: words.get(2).unwrap_or(&"property").to_string(),
+                        name,
                         kind,
                         list_count: None,
                     });
@@ -466,6 +496,29 @@ fn build_document(
         ));
     };
 
+    // Three separate property columns, and nothing has yet required them to be
+    // the same length. A truncated file gives `x` more values than `y`, and
+    // indexing `y[i]` over `0..x.len()` panics — reachable from a file, which
+    // makes it a host crash rather than an error.
+    //
+    // Refused rather than truncated to the shortest. A short column means the
+    // file is malformed, and quietly returning the vertices that happened to be
+    // complete is the silently-wrong answer this project keeps choosing against:
+    // the caller cannot tell a deliberate cloud from a damaged one.
+    if x.len() != y.len() || y.len() != z.len() {
+        return Err(IronError::parse(
+            "ply",
+            Location::Unknown,
+            format!(
+                "the `vertex` element has {} x, {} y and {} z values; \
+                 a vertex needs all three",
+                x.len(),
+                y.len(),
+                z.len()
+            ),
+        ));
+    }
+
     let positions: Vec<Vec3<f64>> = (0..x.len())
         .map(|i| Vec3::new(x[i], y[i], z[i]))
         .collect();
@@ -728,6 +781,51 @@ mod tests {
 
     fn read(bytes: &[u8]) -> Result<Document<f64>> {
         PlyImporter.read(bytes, &ImportContext::default())
+    }
+
+    /// `x`, `y` and `z` are three separate property columns, and a truncated
+    /// file leaves them different lengths. The positions loop ran over
+    /// `0..x.len()` and indexed all three:
+    ///
+    /// ```text
+    /// panicked at ply.rs:470: index out of bounds: the len is 8 but the index is 8
+    /// ```
+    ///
+    /// A panic reachable from a file is a host crash — `catch_unwind` in
+    /// `iron-ffi` turns it into an error at the C boundary and nowhere else.
+    ///
+    /// Found by the `postprocess_imported` fuzz target on its first run, which
+    /// is worth noting because that target was written to reach the *pipeline*
+    /// and found a defect in a parser three other targets had been over.
+    #[test]
+    fn a_property_declared_twice_is_refused_not_indexed_past() {
+        // Declares `x` twice. Both declarations push into the *same* column,
+        // because the lookup finds the first property with that name — so `x`
+        // ends up with two values per row while `y` and `z` get one each.
+        let text = "ply\nformat ascii 1.0\nelement vertex 2\n\
+                    property float x\nproperty float x\n\
+                    property float y\nproperty float z\n\
+                    end_header\n0 0 0 0\n1 1 2 3\n";
+        let error = read(text.as_bytes())
+            .expect_err("an element declaring `x` twice was accepted");
+        let said = format!("{error}");
+        // Caught at the declaration, where the file is actually wrong, rather
+        // than several hundred lines later where only the ragged columns show.
+        assert!(said.contains("twice"), "{said}");
+        assert!(said.contains('x'), "{said}");
+    }
+
+    /// The guard must not refuse a file that is merely *short* in a consistent
+    /// way, or it would be trading a panic for a false rejection.
+    #[test]
+    fn a_complete_but_short_vertex_list_still_reads() {
+        let text = "ply\nformat ascii 1.0\nelement vertex 2\n\
+                    property float x\nproperty float y\nproperty float z\n\
+                    end_header\n0 0 0\n1 2 3\n";
+        let doc = read(text.as_bytes()).expect("a valid two-vertex cloud was refused");
+        let points = &doc.clouds[0].positions;
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[1], Vec3::new(1.0, 2.0, 3.0));
     }
 
     #[test]

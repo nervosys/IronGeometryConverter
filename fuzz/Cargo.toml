@@ -16,6 +16,8 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 iron-formats = { path = "../crates/iron-formats" }
+# For `CoordinateFrame`, which the post-processing pipeline converts into.
+iron-core = { path = "../crates/iron-core" }
 
 [[bin]]
 name = "read_detected"
@@ -34,6 +36,13 @@ bench = false
 [[bin]]
 name = "read_named"
 path = "fuzz_targets/read_named.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "postprocess_imported"
+path = "fuzz_targets/postprocess_imported.rs"
 test = false
 doc = false
 bench = false

@@ -435,12 +435,52 @@ CLI, the plugins and the MCP server all arrive with a path — is actually fuzze
 It took `obj.rs` from 1.4% to **48.9%** in one five-minute run, and it exercises
 the disagreement path where the bytes say one format and the name says another.
 
+### 12. PLY indexed one column by another's length — fixed
+
+A PLY element declares its own schema, and the reader collects each property
+into a column addressed **by name**. Nothing stopped an element from declaring
+the same name twice — and when it did, every declaration after the first wrote
+into the *same* column. `x` declared twice collected two values per row while
+`y` and `z` collected one each. The positions loop then ran `0..x.len()` and
+indexed all three:
+
+```text
+panicked at ply.rs:470: index out of bounds: the len is 8 but the index is 8
+```
+
+A panic reachable from a file is a host crash. `catch_unwind` in `iron-ffi`
+converts it to an error at the C boundary and nowhere else, so a Rust host dies.
+CWE-125 in shape, though Rust's bounds check turns a read out of bounds into a
+crash rather than a disclosure.
+
+Fixed at the declaration, where the file is actually wrong: an element may not
+declare two properties with the same name, and the error says why the second
+would have overwritten the first. The length check added in `read` stays as a
+backstop, with a comment saying that is what it is.
+
+Two things about how this was found are worth more than the bug.
+
+**It came from the target written to fuzz something else.**
+`postprocess_imported` exists to reach `postprocess.rs`, which sat at 0%
+coverage under all three reader targets. It found a defect in a *parser* on its
+first run — one that `read_detected`, `read_as_format` and `read_named` had
+collectively been over for tens of minutes. A new target brings a new corpus and
+a different path into the same code, and that is worth something independent of
+what it was aimed at.
+
+**My first reproduction was wrong.** I assumed a truncated row would leave the
+columns ragged, wrote that test, and it failed — caught by an existing check
+several steps earlier, which had been doing its job all along. The duplicate
+declaration is a different mechanism entirely. Guessing the input from the
+symptom and writing the test from the guess would have produced a passing test
+that never exercised the defect.
+
 ## Framework summary
 
 | Framework | Status |
 |---|---|
 | CVE / RustSec | 0 advisories, 52 crates. Now enforced by `cargo deny`. |
-| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9 and 10). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
+| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10 and 12). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
 | NIST FIPS | Not FIPS-validated and does not claim to be. The one cryptographic primitive is named, with its limits, in `SECURITY.md`. |
 | CMMC 2.0 | CM.L2-3.4.2, IR.L2-3.6.1 and AC.L1-3.1.1 / AC.L2-3.1.3 addressed. The access-control and audit families are largely N/A to a library with no users, sessions, or network surface — an integrator inherits them, they are not satisfied here. |
 
@@ -454,7 +494,10 @@ the disagreement path where the bytes say one format and the name says another.
   than wrapping them (finding 10).
 - `ImportContext::file_name` keeps the extension for detection, so the byte API
   and the path API agree about the same file (finding 11).
-- A third fuzz target, `read_named`, plus coverage measurement over all three.
+- A third and fourth fuzz target — `read_named` and `postprocess_imported` —
+  plus coverage measurement across them.
+- `ply` refuses an element that declares one property name twice, instead of
+  indexing one column by another's length (finding 12).
 - `write_seeds` builds a fuzz corpus from the project's own exporters, and
   checks its tally against the distinct names it wrote so a collision cannot
   pass unnoticed.
