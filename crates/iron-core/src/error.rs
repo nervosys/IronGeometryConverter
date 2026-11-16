@@ -12,7 +12,7 @@ use std::fmt;
 use std::path::PathBuf;
 use thiserror::Error;
 
-/// Anything that can go wrong inside IronGeometry.
+/// Anything that can go wrong inside IronGeometryConverter.
 #[derive(Debug, Error)]
 pub enum IronError {
     /// The caller asked for something the engine will not do, with a reason.

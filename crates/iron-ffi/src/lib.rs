@@ -152,7 +152,7 @@ pub unsafe extern "C" fn iron_call(
     }))
     // A panic must not unwind into C. Reporting it as an error lets the host
     // show something useful instead of the process disappearing.
-    .unwrap_or_else(|_| failure("the engine panicked; this is a bug in IronGeometry"));
+    .unwrap_or_else(|_| failure("the engine panicked; this is a bug in IronGeometryConverter"));
 
     into_c_string(response)
 }
@@ -331,7 +331,7 @@ mod tests {
         unsafe { iron_string_free(raw) };
 
         let document: Json = serde_json::from_str(&text).unwrap();
-        assert_eq!(document["name"], "irongeometry");
+        assert_eq!(document["name"], "irongeometryconverter");
         assert!(document["tools"].as_array().unwrap().len() > 10);
         assert!(document["notes"]["units"].is_string());
         unsafe { iron_world_free(world) };

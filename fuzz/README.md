@@ -1,6 +1,6 @@
 # Fuzzing the importers
 
-The parsers are the part of IronGeometry most worth attacking: opening a file
+The parsers are the part of IronGeometryConverter most worth attacking: opening a file
 someone else wrote is their entire job, and the CLI, the MCP server, the C ABI
 and all six plugin hosts reach them. The allocation bombs fixed in `847d376`
 were found by reading the code, which is not a method that scales — these
@@ -27,7 +27,7 @@ Put the build output somewhere with room — these build a full instrumented
 copy of the workspace:
 
 ```sh
-CARGO_TARGET_DIR=/some/large/disk/irongeometry-fuzz cargo +nightly fuzz run ...
+CARGO_TARGET_DIR=/some/large/disk/irongeometryconverter-fuzz cargo +nightly fuzz run ...
 ```
 
 ### On Windows
@@ -119,7 +119,7 @@ more than it does.
 
 ```sh
 rustup component add llvm-tools --toolchain nightly
-cargo +nightly fuzz coverage read_named --target-dir /some/large/disk/irongeometry-fuzzcov
+cargo +nightly fuzz coverage read_named --target-dir /some/large/disk/irongeometryconverter-fuzzcov
 
 LLVM=~/.rustup/toolchains/nightly-<host>/lib/rustlib/<host>/bin
 "$LLVM/llvm-cov" report <the built binary> \

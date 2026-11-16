@@ -1,4 +1,4 @@
-// Every unsafe block in IronGeometry lives in `iron-ffi`, where the C ABI
+// Every unsafe block in IronGeometryConverter lives in `iron-ffi`, where the C ABI
 // requires it. This makes that confinement a compiler guarantee rather than an
 // observation that holds until someone adds a block here.
 #![forbid(unsafe_code)]
@@ -24,7 +24,7 @@ use std::process::ExitCode;
 #[command(
     name = "iron",
     version,
-    about = "IronGeometry — a differentiable 3D geometry engine",
+    about = "IronGeometryConverter — a differentiable 3D geometry engine",
     long_about = "Reads and writes eleven interchange formats, repairs and measures meshes, \
                   tiles models too large to hold in memory, and optimises shapes by gradient \
                   descent.\n\n\
@@ -194,7 +194,7 @@ fn perform(world: &mut GeometryWorld, action: Action, json: bool) -> Result<Outc
             Ok(outcome)
         }
         Outcome::Refused { reason } => Err(reason.clone()),
-        Outcome::Failed { error } => Err(format!("{error} (this is a bug in IronGeometry)")),
+        Outcome::Failed { error } => Err(format!("{error} (this is a bug in IronGeometryConverter)")),
     }
 }
 

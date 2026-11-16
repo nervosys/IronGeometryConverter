@@ -15,7 +15,7 @@
 //! volume. None of these is a geometry bug. All three are conversions that were
 //! never applied, or applied twice.
 //!
-//! IronGeometry therefore refuses to treat a coordinate frame as metadata. A
+//! IronGeometryConverter therefore refuses to treat a coordinate frame as metadata. A
 //! [`CoordinateFrame`] is part of every document, conversions between frames are
 //! computed rather than hand-written per format pair, and the resulting matrix
 //! reports whether it flips orientation so importers know to reverse winding.

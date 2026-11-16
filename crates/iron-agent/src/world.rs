@@ -1446,7 +1446,7 @@ mod tests {
         // the three newest operations with no conformance coverage at all — so
         // this one runs against a world rooted in a temporary directory.
         let dir = std::env::temp_dir().join(format!(
-            "irongeometry-conformance-{}-{}",
+            "irongeometryconverter-conformance-{}-{}",
             std::process::id(),
             line!()
         ));

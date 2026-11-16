@@ -26,7 +26,7 @@
 //! ## Scoping, and why streaming needs it
 //!
 //! The tape grows for as long as you record, which is a problem for the one
-//! workload IronGeometry cares most about: differentiating a loss over a mesh
+//! workload IronGeometryConverter cares most about: differentiating a loss over a mesh
 //! too large to fit in memory, chunk by chunk. [`TapeScope`] bounds it. A scope
 //! remembers the tape length at entry and truncates back to it on drop, so a
 //! per-chunk scope keeps peak tape proportional to the *chunk*, not the model.

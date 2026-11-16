@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Content-addressed chunk storage, streaming and level-of-detail tiling for IronGeometry"
+description = "Content-addressed chunk storage, streaming and level-of-detail tiling for IronGeometryConverter"
 
 [dependencies]
 iron-autodiff.workspace = true

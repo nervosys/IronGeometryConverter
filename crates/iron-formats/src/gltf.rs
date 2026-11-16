@@ -849,7 +849,7 @@ impl Exporter for GltfExporter {
         let mut root = json!({
             "asset": {
                 "version": "2.0",
-                "generator": "IronGeometry",
+                "generator": "IronGeometryConverter",
             },
             "scene": 0,
             "scenes": [{ "nodes": roots }],

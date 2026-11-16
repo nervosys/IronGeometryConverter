@@ -3,9 +3,9 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "irongeometry"
+name = "irongeometryconverter"
 version = "0.1.0"
-description = "Python binding for IronGeometry, a differentiable 3D geometry engine"
+description = "Python binding for IronGeometryConverter, a differentiable 3D geometry engine"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT OR Apache-2.0" }
@@ -20,7 +20,7 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Repository = "https://github.com/nervosys/IronGeometry"
+Repository = "https://github.com/nervosys/IronGeometryConverter"
 
 [tool.setuptools]
-packages = ["irongeometry"]
+packages = ["irongeometryconverter"]

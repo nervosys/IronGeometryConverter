@@ -72,7 +72,7 @@ Unreal is the only plugin written in C++, which changes what "untested" means.
 The five Python plugins at least *execute* against stubs: their code runs, their
 arguments reach the engine, their error paths are taken. The C++ subsystem could
 not be run at all without the real engine, so until this harness existed every
-`UFUNCTION` signature, every include and every line of `IronGeometry.Build.cs`
+`UFUNCTION` signature, every include and every line of `IronGeometryConverter.Build.cs`
 was an assumption no compiler had ever seen.
 
 The first build found two defects that made the plugin non-functional: a missing
@@ -110,7 +110,7 @@ instant they click the toolbar button.
 
 ```bash
 cargo build --release -p iron-ffi
-export IRONGEOMETRY_LIB=$PWD/target/release/libirongeometry.so   # or .dll / .dylib
+export IRONGEOMETRYCONVERTER_LIB=$PWD/target/release/libirongeometryconverter.so   # or .dll / .dylib
 python -m unittest discover plugins/tests -v
 ```
 

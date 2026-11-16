@@ -446,7 +446,7 @@ impl Exporter for ObjExporter {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "# written by IronGeometry; coordinates are in {}",
+            "# written by IronGeometryConverter; coordinates are in {}",
             document.frame.unit.name()
         );
 
@@ -541,7 +541,7 @@ impl Exporter for ObjExporter {
 }
 
 fn write_mtl(document: &Document<f64>) -> String {
-    let mut out = String::from("# written by IronGeometry\n");
+    let mut out = String::from("# written by IronGeometryConverter\n");
     for m in &document.materials {
         let _ = writeln!(out, "newmtl {}", m.name);
         let [r, g, b, a] = m.base_color;

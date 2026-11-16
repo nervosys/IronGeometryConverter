@@ -358,7 +358,7 @@ mod tests {
         let response = handle(&mut world, &json!({ "id": 1, "method": "describe" }));
 
         let result = &response["result"];
-        assert_eq!(result["name"], "irongeometry");
+        assert_eq!(result["name"], "irongeometryconverter");
         assert!(result["tools"].as_array().unwrap().len() > 10);
         assert!(result["notes"]["units"].is_string());
     }
@@ -382,7 +382,7 @@ mod tests {
 
         let result = &response["result"];
         assert_eq!(result["protocolVersion"], "2025-06-18");
-        assert_eq!(result["serverInfo"]["name"], "irongeometry");
+        assert_eq!(result["serverInfo"]["name"], "irongeometryconverter");
         assert!(result["serverInfo"]["version"].is_string());
         // Declared capabilities must be ones that are actually implemented.
         assert!(result["capabilities"]["tools"].is_object());

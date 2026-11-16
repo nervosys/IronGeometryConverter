@@ -1,5 +1,5 @@
 /*
- * A C program that uses IronGeometry exactly as a host plugin does.
+ * A C program that uses IronGeometryConverter exactly as a host plugin does.
  *
  * Why this exists
  * ---------------
@@ -16,13 +16,13 @@
  *
  *   cargo build --release -p iron-ffi
  *   clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c \
- *         -L target/release -lirongeometry -o abi_smoke
+ *         -L target/release -lirongeometryconverter -o abi_smoke
  *   ./abi_smoke
  *
- * On Windows, link against irongeometry.dll.lib and put the DLL on the PATH.
+ * On Windows, link against irongeometryconverter.dll.lib and put the DLL on the PATH.
  */
 
-#include "irongeometry.h"
+#include "irongeometryconverter.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -61,7 +61,7 @@ static int call_contains(IronWorld *world, const char *request, const char *expe
 
 int main(void)
 {
-    printf("IronGeometry C ABI smoke test\n");
+    printf("IronGeometryConverter C ABI smoke test\n");
     printf("  engine version: %s\n", iron_version());
 
     /* A sandboxed world, so this test cannot touch the filesystem. */
@@ -77,7 +77,7 @@ int main(void)
     check(ontology != NULL, "the ontology can be fetched");
     if (ontology != NULL)
     {
-        check(strstr(ontology, "\"irongeometry\"") != NULL,
+        check(strstr(ontology, "\"irongeometryconverter\"") != NULL,
               "the ontology names the engine");
         check(strstr(ontology, "add_primitive") != NULL,
               "the ontology lists add_primitive");

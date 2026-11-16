@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The agent-facing world: IronGeometry's ontology, implemented over a live document"
+description = "The agent-facing world: IronGeometryConverter's ontology, implemented over a live document"
 
 [dependencies]
 iron-core.workspace = true

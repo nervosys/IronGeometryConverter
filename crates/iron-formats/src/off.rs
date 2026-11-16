@@ -209,7 +209,7 @@ impl Exporter for OffExporter {
         let mut out = String::from("OFF\n");
         let _ = writeln!(
             out,
-            "# written by IronGeometry; units are {}",
+            "# written by IronGeometryConverter; units are {}",
             document.frame.unit.name()
         );
         // The edge count is written as 0, which is what every modern writer does

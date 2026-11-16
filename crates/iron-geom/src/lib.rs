@@ -1,11 +1,11 @@
-// Every unsafe block in IronGeometry lives in `iron-ffi`, where the C ABI
+// Every unsafe block in IronGeometryConverter lives in `iron-ffi`, where the C ABI
 // requires it. This makes that confinement a compiler guarantee rather than an
 // observation that holds until someone adds a block here.
 #![forbid(unsafe_code)]
 
 //! # iron-geom
 //!
-//! What a 3D model *is*, in IronGeometry.
+//! What a 3D model *is*, in IronGeometryConverter.
 //!
 //! Every representation here is generic over [`Scalar`], so the same mesh,
 //! surface and scene code serves an ordinary `f64` pipeline and a

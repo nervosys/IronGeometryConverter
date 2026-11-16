@@ -1,6 +1,6 @@
 # Security Policy
 
-IronGeometry parses untrusted input by design. An importer's whole job is to
+IronGeometryConverter parses untrusted input by design. An importer's whole job is to
 open a file someone else produced, and six plugin hosts, a C ABI, a CLI and an
 MCP server all reach that code. The parsers are therefore the part of this
 project most worth attacking, and the part we most want to hear about.

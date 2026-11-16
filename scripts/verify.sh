@@ -37,7 +37,7 @@ esac
 # target directory with another session means every build queues behind it.
 # Both are settings a caller may legitimately override.
 if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -d /e ]; then
-  export CARGO_TARGET_DIR=E:/irongeometry-verify
+  export CARGO_TARGET_DIR=E:/irongeometryconverter-verify
 fi
 
 names=()

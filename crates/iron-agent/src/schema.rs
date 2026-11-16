@@ -1,4 +1,4 @@
-//! IronGeometry's own ontology.
+//! IronGeometryConverter's own ontology.
 //!
 //! This is the single source of truth for what an agent can do with the engine.
 //! The CLI, the C ABI, the JSON-RPC server and every plugin construct actions
@@ -104,7 +104,7 @@ pub fn ontology() -> Ontology {
     let frames = ["gltf", "blender", "unreal", "unity", "isaac_sim", "cad_mm", "unitless_z_up"];
 
     Ontology::new(
-        "irongeometry",
+        "irongeometryconverter",
         env!("CARGO_PKG_VERSION"),
         "A differentiable 3D geometry engine: reads and writes eleven interchange formats, \
          repairs and measures meshes, tiles models too large to hold in memory, and optimises \

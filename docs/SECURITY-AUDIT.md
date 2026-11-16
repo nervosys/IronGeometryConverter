@@ -7,7 +7,7 @@ NIST FIPS, CMMC 2.0.
 The audit was asked for in two parts — *do we leak private data*, and *assess
 against those four frameworks* — and the answers came out differently enough to
 keep separate. The privacy answer is short. The framework answer turns on one
-observation: **IronGeometry's threat model is not a network service's.** Nothing
+observation: **IronGeometryConverter's threat model is not a network service's.** Nothing
 here listens on a socket, authenticates a user, or stores a credential. What it
 does is open files that someone else wrote, in a process that belongs to
 somebody's CAD editor. So the controls that matter are the ones about untrusted

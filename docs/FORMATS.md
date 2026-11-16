@@ -40,7 +40,7 @@ Two cases make this worth doing properly.
 **STL.** ASCII and binary share an extension. An ASCII file opens with `solid`,
 but so does the 80-byte *name field* of a binary STL written by several tools.
 The distinguishing test is whether `facet` appears in the text. This engine's
-own writer starts its header with `IronGeometry` rather than `solid`, so it does
+own writer starts its header with `IronGeometryConverter` rather than `solid`, so it does
 not lay that trap for others.
 
 **PLY.** Announces its own encoding on line two, which is the only reliable way

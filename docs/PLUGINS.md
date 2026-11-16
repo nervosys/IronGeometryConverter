@@ -33,29 +33,29 @@ rather than hard-coding a list.
 cargo build --release -p iron-ffi
 ```
 
-Produces `irongeometry.dll` (Windows), `libirongeometry.so` (Linux) or
-`libirongeometry.dylib` (macOS) in `target/release`, plus the C header at
-`crates/iron-ffi/include/irongeometry.h`.
+Produces `irongeometryconverter.dll` (Windows), `libirongeometryconverter.so` (Linux) or
+`libirongeometryconverter.dylib` (macOS) in `target/release`, plus the C header at
+`crates/iron-ffi/include/irongeometryconverter.h`.
 
 Every plugin finds it the same way:
 
-1. `$IRONGEOMETRY_LIB` — a full path to the library.
-2. `$IRONGEOMETRY_HOME/target/release` — a checkout.
+1. `$IRONGEOMETRYCONVERTER_LIB` — a full path to the library.
+2. `$IRONGEOMETRYCONVERTER_HOME/target/release` — a checkout.
 3. Beside the binding itself, for a packaged plugin that ships it.
 4. The system loader's search path.
 
 ## Python hosts
 
 Blender, FreeCAD and Isaac Sim are all Python, and all three use the single
-binding in `plugins/python/irongeometry`. Verify it first:
+binding in `plugins/python/irongeometryconverter`. Verify it first:
 
 ```bash
-export IRONGEOMETRY_LIB=/path/to/target/release/libirongeometry.so
-cd plugins/python && python -m irongeometry
+export IRONGEOMETRYCONVERTER_LIB=/path/to/target/release/libirongeometryconverter.so
+cd plugins/python && python -m irongeometryconverter
 ```
 
 ```
-IronGeometry 0.1.0
+IronGeometryConverter 0.1.0
 15 operations available
 a 10 x 20 x 30 box measures 6000.0
 ok
@@ -65,8 +65,8 @@ If that works, every Python host will.
 
 ### Blender
 
-Copy `plugins/blender/irongeometry_blender` into Blender's `scripts/addons`,
-then enable "IronGeometry" in Preferences → Add-ons.
+Copy `plugins/blender/irongeometryconverter_blender` into Blender's `scripts/addons`,
+then enable "IronGeometryConverter" in Preferences → Add-ons.
 
 Adds File → Import/Export entries and a sidebar panel. Blender reads several of
 these formats already, and for a glTF asset its own importer is the better
@@ -77,9 +77,9 @@ numbers are metres, which is why a 40 mm bracket arrives 40 m wide.
 
 ### FreeCAD
 
-Copy `plugins/freecad/IronGeometry` into FreeCAD's `Mod` folder
+Copy `plugins/freecad/IronGeometryConverter` into FreeCAD's `Mod` folder
 (`~/.local/share/FreeCAD/Mod` or `%APPDATA%/FreeCAD/Mod`), then pick
-"IronGeometry" from the workbench selector.
+"IronGeometryConverter" from the workbench selector.
 
 FreeCAD's OpenCASCADE kernel reads STEP better than this engine does, so the
 workbench does not compete with it. It adds the route *out* — to glTF, USD and
@@ -89,7 +89,7 @@ and the differentiable optimiser.
 ### Isaac Sim / Omniverse
 
 Add `plugins/isaacsim` to Kit's extension search path and enable
-`irongeometry.isaac`.
+`irongeometryconverter.isaac`.
 
 Getting CAD into a physics simulation sounds like file conversion and is mostly
 a units-and-topology problem: a millimetre part in a metre stage is a thousand
@@ -100,12 +100,12 @@ reports what it did.
 
 ## Unreal Engine
 
-Copy `plugins/unreal/IronGeometry` into your project's `Plugins` folder, stage
+Copy `plugins/unreal/IronGeometryConverter` into your project's `Plugins` folder, stage
 the header and built library into
-`Plugins/IronGeometry/ThirdParty/IronGeometry/{include,lib/<Platform>}`, and
+`Plugins/IronGeometryConverter/ThirdParty/IronGeometryConverter/{include,lib/<Platform>}`, and
 regenerate project files.
 
-`UIronGeometrySubsystem` is blueprint-callable. `ImportForUnreal` does the three
+`UIronGeometryConverterSubsystem` is blueprint-callable. `ImportForUnreal` does the three
 conversions Unreal needs together — millimetres to centimetres, axes, and
 triangle winding, because Unreal is left-handed and almost everything else is
 not. Doing any two of the three is what produces the mirrored, inside-out model.
@@ -132,8 +132,8 @@ could have been caught by the stub harness — there is no stub for a linker.
 
 | Defect | Why nothing else could catch it |
 |---|---|
-| `IronGeometry.Build.cs` did not depend on `Projects`, which supplies `IPluginManager` | `Interfaces/IPluginManager.h` resolves through Core's include paths, so the file **compiles**. Only the linker knows the module was never declared. |
-| The module had no `IMPLEMENT_MODULE` | It compiles *and* links. The DLL is produced correctly and simply has no entry point, so the editor loads it and reports `module 'IronGeometry' could not be initialized successfully after it was loaded`, then crashes. |
+| `IronGeometryConverter.Build.cs` did not depend on `Projects`, which supplies `IPluginManager` | `Interfaces/IPluginManager.h` resolves through Core's include paths, so the file **compiles**. Only the linker knows the module was never declared. |
+| The module had no `IMPLEMENT_MODULE` | It compiles *and* links. The DLL is produced correctly and simply has no entry point, so the editor loads it and reports `module 'IronGeometryConverter' could not be initialized successfully after it was loaded`, then crashes. |
 
 The second is the one worth remembering: every other layer was correct. The
 subsystem, the C ABI marshalling, the unit conversions and the geometry all
@@ -141,14 +141,14 @@ worked the moment the module could start. None of it was reachable.
 
 ## SolidWorks
 
-Build `plugins/dotnet/IronGeometry.Net` and `plugins/solidworks` as a class
+Build `plugins/dotnet/IronGeometryConverter.Net` and `plugins/solidworks` as a class
 library against the SolidWorks interop assemblies, then register it:
 
 ```
-regasm /codebase IronGeometryAddIn.dll
+regasm /codebase IronGeometryConverterAddIn.dll
 ```
 
-`irongeometry.dll` must sit beside it or on the PATH.
+`irongeometryconverter.dll` must sit beside it or on the PATH.
 
 SolidWorks exports STEP and STL perfectly well; what it does not do is get a part
 into a runtime with units and handedness converted, or tell you what an export
@@ -158,7 +158,7 @@ needs answered and SolidWorks does not ask — and "Write a tiled archive".
 
 ## AutoCAD
 
-Build `plugins/dotnet/IronGeometry.Net` and `plugins/autocad` against AutoCAD's
+Build `plugins/dotnet/IronGeometryConverter.Net` and `plugins/autocad` against AutoCAD's
 managed API, then `NETLOAD` the assembly.
 
 | Command | Does |
@@ -200,7 +200,7 @@ then reads, `Mesh.Mesh` parses one back, `DefinePrim` builds a real prim tree �
 and runs the plugin code unmodified against the real engine.
 
 ```bash
-export IRONGEOMETRY_LIB=$PWD/target/release/libirongeometry.so
+export IRONGEOMETRYCONVERTER_LIB=$PWD/target/release/libirongeometryconverter.so
 python -m unittest discover plugins/tests -v     # 31 tests
 ```
 

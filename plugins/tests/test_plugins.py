@@ -16,7 +16,7 @@ behaviour; see each stub module for the specific limits.
 
 Run it with:
 
-    IRONGEOMETRY_LIB=/path/to/libirongeometry.so python -m unittest discover plugins/tests
+    IRONGEOMETRYCONVERTER_LIB=/path/to/libirongeometryconverter.so python -m unittest discover plugins/tests
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ for path in (os.path.join(PLUGINS, "python"), HERE):
     if path not in sys.path:
         sys.path.insert(0, path)
 
-import irongeometry  # noqa: E402
+import irongeometryconverter  # noqa: E402
 from hoststubs import blender as blender_stub  # noqa: E402
 from hoststubs import freecad as freecad_stub  # noqa: E402
 from hoststubs import omniverse as omniverse_stub  # noqa: E402
@@ -43,16 +43,16 @@ from hoststubs import omniverse as omniverse_stub  # noqa: E402
 
 def engine_available() -> bool:
     try:
-        irongeometry.version()
+        irongeometryconverter.version()
         return True
-    except irongeometry.EngineFailure:
+    except irongeometryconverter.EngineFailure:
         return False
 
 
 needs_engine = unittest.skipUnless(
     engine_available(),
-    "the IronGeometry library is not loadable; build it with "
-    "`cargo build --release -p iron-ffi` and set IRONGEOMETRY_LIB",
+    "the IronGeometryConverter library is not loadable; build it with "
+    "`cargo build --release -p iron-ffi` and set IRONGEOMETRYCONVERTER_LIB",
 )
 
 
@@ -83,10 +83,10 @@ def _cube(size: float = 10.0):
 @needs_engine
 class BlenderAddon(unittest.TestCase):
     def setUp(self):
-        _forget("irongeometry_blender")
+        _forget("irongeometryconverter_blender")
         self.bpy = blender_stub.install()
         sys.path.insert(0, os.path.join(PLUGINS, "blender"))
-        self.addon = importlib.import_module("irongeometry_blender")
+        self.addon = importlib.import_module("irongeometryconverter_blender")
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
@@ -125,7 +125,7 @@ class BlenderAddon(unittest.TestCase):
         for cls in operators:
             # Blender requires an operator id of the form `category.action`,
             # and rejects the class at registration otherwise.
-            self.assertTrue(cls.bl_idname.startswith("irongeometry."), cls.bl_idname)
+            self.assertTrue(cls.bl_idname.startswith("irongeometryconverter."), cls.bl_idname)
             self.assertIn(".", cls.bl_idname)
             self.assertTrue(cls.bl_label, cls.bl_idname)
 
@@ -134,11 +134,11 @@ class BlenderAddon(unittest.TestCase):
         # the conversion the add-on exists for, and the one Blender's own STL
         # importer gets wrong.
         source = os.path.join(self.temp.name, "part.step")
-        with irongeometry.World() as world:
+        with irongeometryconverter.World() as world:
             world.add_primitive(shape="box", size=[1000.0, 2000.0, 3000.0])
             world.save(source)
 
-        operator = self.addon.IRONGEOMETRY_OT_import()
+        operator = self.addon.IRONGEOMETRYCONVERTER_OT_import()
         operator.filepath = source
         operator.assume_frame = ""
         operator.repair = True
@@ -161,7 +161,7 @@ class BlenderAddon(unittest.TestCase):
         self._select_a_cube()
         destination = os.path.join(self.temp.name, "out.stl")
 
-        operator = self.addon.IRONGEOMETRY_OT_export()
+        operator = self.addon.IRONGEOMETRYCONVERTER_OT_export()
         operator.filepath = destination
         operator.target_frame = "cad_mm"
         operator.prepare = "printing"
@@ -178,7 +178,7 @@ class BlenderAddon(unittest.TestCase):
 
     def test_export_with_nothing_selected_is_a_warning_not_a_crash(self):
         self.bpy.context.selected_objects = []
-        operator = self.addon.IRONGEOMETRY_OT_export()
+        operator = self.addon.IRONGEOMETRYCONVERTER_OT_export()
         operator.filepath = os.path.join(self.temp.name, "nothing.stl")
         operator.target_frame = "cad_mm"
         operator.prepare = "faithful"
@@ -187,7 +187,7 @@ class BlenderAddon(unittest.TestCase):
         self.assertIn("WARNING", operator.last_report()[0])
 
     def test_importing_a_missing_file_is_reported_not_raised(self):
-        operator = self.addon.IRONGEOMETRY_OT_import()
+        operator = self.addon.IRONGEOMETRYCONVERTER_OT_import()
         operator.filepath = os.path.join(self.temp.name, "absent.step")
         operator.assume_frame = ""
         operator.repair = False
@@ -197,7 +197,7 @@ class BlenderAddon(unittest.TestCase):
 
     def test_inspect_reports_topology(self):
         self._select_a_cube()
-        operator = self.addon.IRONGEOMETRY_OT_inspect()
+        operator = self.addon.IRONGEOMETRYCONVERTER_OT_inspect()
 
         self.assertEqual(operator.execute(self.bpy.context), {"FINISHED"})
         self.assertIn("watertight", operator.last_report()[1])
@@ -206,7 +206,7 @@ class BlenderAddon(unittest.TestCase):
         self._select_a_cube()
         before = len(self.bpy.data.objects.created)
 
-        operator = self.addon.IRONGEOMETRY_OT_optimize()
+        operator = self.addon.IRONGEOMETRYCONVERTER_OT_optimize()
         operator.smoothness = 1.0
         operator.even_edges = 0.0
         operator.hold_volume = 10.0
@@ -225,11 +225,11 @@ class BlenderAddon(unittest.TestCase):
 @needs_engine
 class FreeCadWorkbench(unittest.TestCase):
     def setUp(self):
-        _forget("irongeometry_freecad")
+        _forget("irongeometryconverter_freecad")
         _forget("InitGui")
         self.host = freecad_stub.install()
-        sys.path.insert(0, os.path.join(PLUGINS, "freecad", "IronGeometry"))
-        self.commands = importlib.import_module("irongeometry_freecad.commands")
+        sys.path.insert(0, os.path.join(PLUGINS, "freecad", "IronGeometryConverter"))
+        self.commands = importlib.import_module("irongeometryconverter_freecad.commands")
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
@@ -245,14 +245,14 @@ class FreeCadWorkbench(unittest.TestCase):
         # one. It must import and register cleanly even before `Initialize`.
         import importlib.util
 
-        path = os.path.join(PLUGINS, "freecad", "IronGeometry", "InitGui.py")
-        spec = importlib.util.spec_from_file_location("IronGeometryInitGui", path)
+        path = os.path.join(PLUGINS, "freecad", "IronGeometryConverter", "InitGui.py")
+        spec = importlib.util.spec_from_file_location("IronGeometryConverterInitGui", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
         self.assertEqual(len(self.host.FreeCADGui.workbenches), 1)
         workbench = self.host.FreeCADGui.workbenches[0]
-        self.assertEqual(workbench.MenuText, "IronGeometry")
+        self.assertEqual(workbench.MenuText, "IronGeometryConverter")
         self.assertTrue(workbench.ToolTip)
         self.assertEqual(workbench.GetClassName(), "Gui::PythonWorkbench")
 
@@ -266,7 +266,7 @@ class FreeCadWorkbench(unittest.TestCase):
         registered = self.host.FreeCADGui.commands
         self.assertEqual(len(registered), 5)
         for name, command in registered.items():
-            self.assertTrue(name.startswith("IronGeometry_"), name)
+            self.assertTrue(name.startswith("IronGeometryConverter_"), name)
             resources = command.GetResources()
             for key in ("Pixmap", "MenuText", "ToolTip"):
                 self.assertTrue(resources[key], f"{name} has no {key}")
@@ -356,28 +356,28 @@ class FreeCadWorkbench(unittest.TestCase):
 @needs_engine
 class IsaacSimExtension(unittest.TestCase):
     def setUp(self):
-        _forget("irongeometry_isaac")
+        _forget("irongeometryconverter_isaac")
         self.host = omniverse_stub.install()
         sys.path.insert(0, os.path.join(PLUGINS, "isaacsim"))
-        self.module = importlib.import_module("irongeometry_isaac.extension")
+        self.module = importlib.import_module("irongeometryconverter_isaac.extension")
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
 
-        self.extension = self.module.IronGeometryExtension()
-        self.extension.on_startup("irongeometry.isaac")
+        self.extension = self.module.IronGeometryConverterExtension()
+        self.extension.on_startup("irongeometryconverter.isaac")
         self.addCleanup(self.extension.on_shutdown)
 
     def _a_step_part(self, name="bracket.step"):
         path = os.path.join(self.temp.name, name)
-        with irongeometry.World() as world:
+        with irongeometryconverter.World() as world:
             # 100 x 50 x 25 mm.
             world.add_primitive(shape="box", size=[100.0, 50.0, 25.0])
             world.save(path)
         return path
 
     def test_startup_reports_the_engine_version(self):
-        self.assertIn("IronGeometry", self.extension._status)
-        self.assertIn(irongeometry.version(), self.extension._status)
+        self.assertIn("IronGeometryConverter", self.extension._status)
+        self.assertIn(irongeometryconverter.version(), self.extension._status)
 
     def test_import_converts_millimetres_to_metres_on_the_stage(self):
         source = self._a_step_part()
@@ -442,24 +442,24 @@ class SharedBinding(unittest.TestCase):
         console they may not have open, instead of a status message.
         """
         self.assertEqual(
-            irongeometry.message_of({"content": [{"type": "text", "text": "hello"}]}),
+            irongeometryconverter.message_of({"content": [{"type": "text", "text": "hello"}]}),
             "hello",
         )
         # Empty content, missing content, and a non-text first block are all
         # legal results; none may raise.
         for result in ({"content": []}, {"status": "ok"}, {"content": [{"type": "image"}]}):
-            message = irongeometry.message_of(result)
+            message = irongeometryconverter.message_of(result)
             self.assertIsInstance(message, str)
             self.assertTrue(message, f"a message is always produced for {result}")
 
     @needs_engine
     def test_message_of_reads_a_real_engine_result(self):
-        world = irongeometry.World(sandboxed=True)
+        world = irongeometryconverter.World(sandboxed=True)
         created = world.call("add_primitive", shape="box", size=[2, 3, 4])
-        self.assertIn("box", irongeometry.message_of(created))
+        self.assertIn("box", irongeometryconverter.message_of(created))
 
         quality = world.call("mesh_quality", mesh=created["produced"][0])
-        self.assertIn("element", irongeometry.message_of(quality))
+        self.assertIn("element", irongeometryconverter.message_of(quality))
 
 
 def read_npy(path: str) -> tuple[str, tuple[int, ...], bytes]:
@@ -500,7 +500,7 @@ class Encodings(unittest.TestCase):
     """
 
     def setUp(self):
-        self.directory = tempfile.mkdtemp(prefix="irongeometry-encode-")
+        self.directory = tempfile.mkdtemp(prefix="irongeometryconverter-encode-")
 
     def tearDown(self):
         import shutil
@@ -508,7 +508,7 @@ class Encodings(unittest.TestCase):
         shutil.rmtree(self.directory, ignore_errors=True)
 
     def test_surface_samples_arrive_as_readable_arrays(self):
-        world = irongeometry.World()
+        world = irongeometryconverter.World()
         created = world.call("add_primitive", shape="box", size=[40, 20, 10])
         mesh = created["produced"][0]
 
@@ -541,7 +541,7 @@ class Encodings(unittest.TestCase):
 
     def test_the_manifest_carries_the_way_back_to_real_units(self):
         """The part a prediction needs and a bare array cannot supply."""
-        world = irongeometry.World()
+        world = irongeometryconverter.World()
         created = world.call("add_primitive", shape="box", size=[40, 20, 10])
 
         result = world.call(
@@ -559,7 +559,7 @@ class Encodings(unittest.TestCase):
 
     def test_the_same_seed_gives_the_same_bytes(self):
         """Reproducibility, checked where it matters: on disk."""
-        world = irongeometry.World()
+        world = irongeometryconverter.World()
         mesh = world.call("add_primitive", shape="sphere", size=[10, 10, 10])["produced"][0]
 
         first = os.path.join(self.directory, "a")
@@ -576,7 +576,7 @@ class Encodings(unittest.TestCase):
         self.assertEqual(a, b)
 
     def test_a_distance_field_is_negative_inside(self):
-        world = irongeometry.World()
+        world = irongeometryconverter.World()
         mesh = world.call("add_primitive", shape="box", size=[10, 10, 10])["produced"][0]
 
         world.call(
@@ -604,10 +604,10 @@ class Encodings(unittest.TestCase):
 
     def test_an_open_mesh_is_refused_for_a_signed_field_and_told_why(self):
         """The refusal an agent has to be able to act on."""
-        world = irongeometry.World()
+        world = irongeometryconverter.World()
         mesh = world.call("add_primitive", shape="plane", size=[10, 10, 10])["produced"][0]
 
-        with self.assertRaises(irongeometry.Refused) as caught:
+        with self.assertRaises(irongeometryconverter.Refused) as caught:
             world.call(
                 "distance_field", mesh=mesh, directory=self.directory, resolution=8
             )
@@ -623,7 +623,7 @@ class Encodings(unittest.TestCase):
 
     def test_a_sandboxed_world_does_not_offer_the_encodings(self):
         """They write files, so a world with no filesystem must not advertise them."""
-        world = irongeometry.World(sandboxed=True)
+        world = irongeometryconverter.World(sandboxed=True)
         offered = world.operations()
         for name in ("sample_surface", "distance_field", "occupancy_field"):
             self.assertNotIn(name, offered)

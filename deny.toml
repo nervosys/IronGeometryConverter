@@ -10,7 +10,7 @@
 all-features = true
 
 [licenses]
-# IronGeometry itself is MIT OR Apache-2.0 and every dependency today is one of
+# IronGeometryConverter itself is MIT OR Apache-2.0 and every dependency today is one of
 # these. Anything copyleft, anything ambiguous, and anything unlicensed fails
 # the check rather than arriving unnoticed in a downstream product.
 # This list is exactly what the tree carries today, not a generous superset:

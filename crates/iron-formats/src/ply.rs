@@ -730,7 +730,7 @@ impl Exporter for PlyExporter {
         );
         let _ = writeln!(
             header,
-            "comment written by IronGeometry; units are {}",
+            "comment written by IronGeometryConverter; units are {}",
             document.frame.unit.name()
         );
         let _ = writeln!(header, "element vertex {}", positions.len());

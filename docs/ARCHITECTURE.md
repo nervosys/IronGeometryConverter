@@ -49,7 +49,7 @@ every algorithm. Adding gradients afterwards means rewriting the algorithms,
 which is why differentiable geometry usually lives in a separate, much smaller
 library that can only do the handful of operations someone bothered to port.
 
-IronGeometry inverts that. `Scalar` is the bottom layer, and everything above it
+IronGeometryConverter inverts that. `Scalar` is the bottom layer, and everything above it
 is generic. A subdivision routine written once is differentiable for free, and
 cannot drift out of sync with a non-differentiable twin, because there isn't
 one.
@@ -306,7 +306,7 @@ against — it holds the same information with a usable gradient.
 ## Why a model is a consumer, not only a source
 
 The engine's original picture had generative models on the input side: something
-produces geometry, IronGeometry cleans it up and hands it to a renderer or a
+produces geometry, IronGeometryConverter cleans it up and hands it to a renderer or a
 solver. That is half the traffic. A neural network is also a program that
 computes with geometry, and it is increasingly the program on the *other* end —
 the thing being handed a part to judge, complete or redesign.

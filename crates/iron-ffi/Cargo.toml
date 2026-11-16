@@ -6,10 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The C ABI for IronGeometry: one door, through which every host and plugin drives the engine"
+description = "The C ABI for IronGeometryConverter: one door, through which every host and plugin drives the engine"
 
 [lib]
-name = "irongeometry"
+name = "irongeometryconverter"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]

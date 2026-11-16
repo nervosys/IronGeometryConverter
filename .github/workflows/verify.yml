@@ -93,7 +93,7 @@ jobs:
       # ontology refuses, or geometry handed over in the wrong units.
       - name: Plugin tests
         env:
-          IRONGEOMETRY_LIB: target/release/libirongeometry.so
+          IRONGEOMETRYCONVERTER_LIB: target/release/libirongeometryconverter.so
         run: python -m unittest discover plugins/tests -v
 
       # Compiled against the published header and linked against the built
@@ -103,7 +103,7 @@ jobs:
         run: |
           cc -I crates/iron-ffi/include \
              crates/iron-ffi/examples/abi_smoke.c \
-             -L target/release -lirongeometry \
+             -L target/release -lirongeometryconverter \
              -o abi_smoke
           LD_LIBRARY_PATH=target/release ./abi_smoke
 

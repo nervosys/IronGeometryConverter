@@ -10,12 +10,12 @@ The five Python plugins can at least be run against stubs: their code executes,
 their arguments reach the engine, their error paths are taken. The C++ subsystem
 cannot be run at all without the real engine, so until this script existed,
 every ``UFUNCTION`` signature, every include, and every dependency in
-``IronGeometry.Build.cs`` was an assumption that had never been put to a
+``IronGeometryConverter.Build.cs`` was an assumption that had never been put to a
 compiler.
 
 So the first thing this verifies is not in the assertions below: it is that the
 module compiles and loads. By the time this script runs, Unreal has built
-``UnrealEditor-IronGeometry.dll``, loaded it, constructed the subsystem, and
+``UnrealEditor-IronGeometryConverter.dll``, loaded it, constructed the subsystem, and
 exposed it to Python — none of which had ever happened before.
 
 What it then checks
@@ -48,7 +48,7 @@ def check(condition: bool, what: str) -> None:
 
 
 def _message(result) -> str:
-    """The human-readable text of an FIronGeometryResult, however it is exposed."""
+    """The human-readable text of an FIronGeometryConverterResult, however it is exposed."""
     for attribute in ("message", "Message"):
         if hasattr(result, attribute):
             return str(getattr(result, attribute))
@@ -56,7 +56,7 @@ def _message(result) -> str:
 
 
 def _ok(result) -> bool:
-    """Whether an FIronGeometryResult reports success.
+    """Whether an FIronGeometryConverterResult reports success.
 
     `bSucceeded` in C++; Unreal strips the Hungarian `b` and snake-cases the
     rest, so Python sees `succeeded`. The alternatives are listed because that
@@ -72,7 +72,7 @@ def _ok(result) -> bool:
         if hasattr(result, attribute):
             return bool(getattr(result, attribute))
     raise AttributeError(
-        "FIronGeometryResult exposes no recognised success field; it has: "
+        "FIronGeometryConverterResult exposes no recognised success field; it has: "
         + ", ".join(sorted(a for a in dir(result) if not a.startswith("_")))
     )
 
@@ -80,7 +80,7 @@ def _ok(result) -> bool:
 def main(out_dir: str) -> int:
     import unreal
 
-    subsystem = unreal.get_engine_subsystem(unreal.IronGeometrySubsystem)
+    subsystem = unreal.get_engine_subsystem(unreal.IronGeometryConverterSubsystem)
     check(subsystem is not None, "the subsystem is exposed to Unreal's Python API")
     if subsystem is None:
         return _write(out_dir)
@@ -162,7 +162,7 @@ def main(out_dir: str) -> int:
     check(_ok(written), f"the document can be exported: {_message(written)}")
 
     if os.path.isfile(exported):
-        imported = subsystem.import_for_unreal(exported, unreal.IronGeometryPurpose.FAITHFUL)
+        imported = subsystem.import_for_unreal(exported, unreal.IronGeometryConverterPurpose.FAITHFUL)
         said = _message(imported).lower()
         check(_ok(imported), f"a declared-unit file imports into Unreal: {said}")
         # 100 x 200 x 300 mm is 10 x 20 x 30 cm. A model arriving ten times too
@@ -200,4 +200,4 @@ def _write(out_dir: str) -> int:
 if __name__ == "__main__":
     # Unreal runs this with `-run=pythonscript -script=...`, which gives no
     # arguments, so the output directory travels in the environment.
-    sys.exit(main(os.environ.get("IRONGEOMETRY_OUT", os.getcwd())))
+    sys.exit(main(os.environ.get("IRONGEOMETRYCONVERTER_OUT", os.getcwd())))

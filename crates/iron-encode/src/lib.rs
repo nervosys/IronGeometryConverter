@@ -1,4 +1,4 @@
-// Every unsafe block in IronGeometry lives in `iron-ffi`, where the C ABI
+// Every unsafe block in IronGeometryConverter lives in `iron-ffi`, where the C ABI
 // requires it. This makes that confinement a compiler guarantee rather than an
 // observation that holds until someone adds a block here.
 #![forbid(unsafe_code)]
@@ -10,7 +10,7 @@
 //!
 //! ## Why this crate exists
 //!
-//! Every other crate in IronGeometry serves a program that computes with
+//! Every other crate in IronGeometryConverter serves a program that computes with
 //! geometry: a renderer, a solver, a slicer. A neural network is also such a
 //! program, but it cannot read a mesh. It reads fixed-shape arrays of numbers,
 //! and the step from one to the other — sampling, normalisation, the choice of

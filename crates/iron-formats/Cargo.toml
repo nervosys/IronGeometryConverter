@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Format detection, import, export and post-processing for IronGeometry"
+description = "Format detection, import, export and post-processing for IronGeometryConverter"
 
 [dependencies]
 iron-autodiff.workspace = true

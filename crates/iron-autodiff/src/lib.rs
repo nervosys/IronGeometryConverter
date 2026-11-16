@@ -1,11 +1,11 @@
-// Every unsafe block in IronGeometry lives in `iron-ffi`, where the C ABI
+// Every unsafe block in IronGeometryConverter lives in `iron-ffi`, where the C ABI
 // requires it. This makes that confinement a compiler guarantee rather than an
 // observation that holds until someone adds a block here.
 #![forbid(unsafe_code)]
 
 //! # iron-autodiff
 //!
-//! The numeric substrate the rest of IronGeometry is written against.
+//! The numeric substrate the rest of IronGeometryConverter is written against.
 //!
 //! ## Why differentiability lives at the bottom
 //!
@@ -15,7 +15,7 @@
 //! usually lives in a separate, much smaller library that can only do the
 //! handful of operations someone bothered to port.
 //!
-//! IronGeometry inverts that. Nothing in the engine mentions `f64` directly;
+//! IronGeometryConverter inverts that. Nothing in the engine mentions `f64` directly;
 //! every position, normal, weight and knot is a [`Scalar`]. Instantiating a
 //! mesh at [`f64`] gives an ordinary fast mesh, instantiating the *same code*
 //! at [`Var`] gives one whose every operation is recorded on a tape, and

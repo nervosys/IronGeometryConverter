@@ -179,7 +179,7 @@ fn report(m: &Measurement) {
 }
 
 fn main() -> iron_core::Result<()> {
-    println!("IronGeometry workflow benchmark");
+    println!("IronGeometryConverter workflow benchmark");
     println!("fastest of up to {MAX_RUNS} runs after a warm-up; spread is (worst-best)/best");
     println!("a large spread means the machine was busy and the row is soft\n");
 

@@ -41,14 +41,14 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 
 def engine_library() -> str | None:
     """The built shared library, wherever cargo put it."""
-    explicit = os.environ.get("IRONGEOMETRY_LIB")
+    explicit = os.environ.get("IRONGEOMETRYCONVERTER_LIB")
     if explicit and os.path.isfile(explicit):
         return explicit
 
     name = {
-        "Windows": "irongeometry.dll",
-        "Darwin": "libirongeometry.dylib",
-    }.get(platform.system(), "libirongeometry.so")
+        "Windows": "irongeometryconverter.dll",
+        "Darwin": "libirongeometryconverter.dylib",
+    }.get(platform.system(), "libirongeometryconverter.so")
 
     roots = []
     target_dir = os.environ.get("CARGO_TARGET_DIR")
@@ -145,11 +145,11 @@ UNREAL_PROJECT_FILES = {
     "IronProbe.uproject": """{
   "FileVersion": 3,
   "EngineAssociation": "",
-  "Description": "Harness project: builds and exercises the IronGeometry plugin in a real editor.",
+  "Description": "Harness project: builds and exercises the IronGeometryConverter plugin in a real editor.",
   "Modules": [ { "Name": "IronProbe", "Type": "Runtime", "LoadingPhase": "Default" } ],
   "Plugins": [
     { "Name": "PythonScriptPlugin", "Enabled": true },
-    { "Name": "IronGeometry", "Enabled": true }
+    { "Name": "IronGeometryConverter", "Enabled": true }
   ]
 }
 """,
@@ -253,9 +253,9 @@ def _unreal_workspace() -> str:
     **Roomy.** A cold build is about 2.6 GB of intermediates, which is a poor
     thing to drop on a system drive that may be nearly full. So the default is
     the fixed drive with the most free space rather than wherever Windows
-    happens to live. `IRONGEOMETRY_BUILD_DIR` overrides it.
+    happens to live. `IRONGEOMETRYCONVERTER_BUILD_DIR` overrides it.
     """
-    explicit = os.environ.get("IRONGEOMETRY_BUILD_DIR")
+    explicit = os.environ.get("IRONGEOMETRYCONVERTER_BUILD_DIR")
     if explicit:
         os.makedirs(explicit, exist_ok=True)
         return explicit
@@ -309,15 +309,15 @@ def run_unreal(executable: str, library: str, out_dir: str) -> bool:
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(content)
 
-    plugin = os.path.join(project_dir, "Plugins", "IronGeometry")
-    shutil.copytree(os.path.join(REPO, "plugins", "unreal", "IronGeometry"), plugin)
+    plugin = os.path.join(project_dir, "Plugins", "IronGeometryConverter")
+    shutil.copytree(os.path.join(REPO, "plugins", "unreal", "IronGeometryConverter"), plugin)
 
-    third_party = os.path.join(plugin, "ThirdParty", "IronGeometry")
+    third_party = os.path.join(plugin, "ThirdParty", "IronGeometryConverter")
     include_dir = os.path.join(third_party, "include")
     lib_dir = os.path.join(third_party, "lib", "Win64")
     os.makedirs(include_dir, exist_ok=True)
     os.makedirs(lib_dir, exist_ok=True)
-    shutil.copy2(os.path.join(REPO, "crates", "iron-ffi", "include", "irongeometry.h"), include_dir)
+    shutil.copy2(os.path.join(REPO, "crates", "iron-ffi", "include", "irongeometryconverter.h"), include_dir)
     shutil.copy2(library, lib_dir)
     import_library = library + ".lib"
     if os.path.isfile(import_library):

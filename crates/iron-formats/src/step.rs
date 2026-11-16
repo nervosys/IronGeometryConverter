@@ -833,11 +833,11 @@ impl Exporter for StepExporter {
         let _ = writeln!(out, "HEADER;");
         let _ = writeln!(
             out,
-            "FILE_DESCRIPTION(('faceted b-rep written by IronGeometry'),'2;1');"
+            "FILE_DESCRIPTION(('faceted b-rep written by IronGeometryConverter'),'2;1');"
         );
         let _ = writeln!(
             out,
-            "FILE_NAME('{name}','',(''),(''),'IronGeometry','','');"
+            "FILE_NAME('{name}','',(''),(''),'IronGeometryConverter','','');"
         );
         let _ = writeln!(
             out,

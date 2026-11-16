@@ -2,7 +2,7 @@
 //!
 //! ## Why column-major
 //!
-//! Because glTF, OpenGL, USD, Vulkan and every GPU buffer IronGeometry will
+//! Because glTF, OpenGL, USD, Vulkan and every GPU buffer IronGeometryConverter will
 //! ever hand a matrix to are column-major. Storing row-major internally would
 //! mean a transpose at every one of those boundaries, and a transpose that is
 //! *sometimes* applied is the single most common source of mirrored,

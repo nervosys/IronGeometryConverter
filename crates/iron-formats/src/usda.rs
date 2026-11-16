@@ -332,7 +332,7 @@ impl Exporter for UsdaExporter {
         let _ = writeln!(out, "    defaultPrim = \"World\"");
         let _ = writeln!(out, "    metersPerUnit = {metres_per_unit}");
         let _ = writeln!(out, "    upAxis = \"{up_letter}\"");
-        let _ = writeln!(out, "    doc = \"written by IronGeometry\"");
+        let _ = writeln!(out, "    doc = \"written by IronGeometryConverter\"");
         let _ = writeln!(out, ")\n");
         let _ = writeln!(out, "def Xform \"World\"\n{{");
 

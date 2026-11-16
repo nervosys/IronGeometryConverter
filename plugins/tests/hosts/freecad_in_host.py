@@ -48,9 +48,9 @@ def check(condition: bool, what: str) -> None:
 
 def main(repo: str, library: str, out_dir: str) -> int:
     sys.path.insert(0, os.path.join(repo, "plugins", "python"))
-    sys.path.insert(0, os.path.join(repo, "plugins", "freecad", "IronGeometry"))
+    sys.path.insert(0, os.path.join(repo, "plugins", "freecad", "IronGeometryConverter"))
     if library:
-        os.environ["IRONGEOMETRY_LIB"] = library
+        os.environ["IRONGEOMETRYCONVERTER_LIB"] = library
 
     import FreeCAD
 
@@ -64,15 +64,15 @@ def main(repo: str, library: str, out_dir: str) -> int:
             return record
         setattr(FreeCAD.Console, kind, wrap(kind, getattr(FreeCAD.Console, kind)))
 
-    import irongeometry
-    check(bool(irongeometry.version()), f"the binding loads in FreeCAD's Python {sys.version.split()[0]}")
+    import irongeometryconverter
+    check(bool(irongeometryconverter.version()), f"the binding loads in FreeCAD's Python {sys.version.split()[0]}")
 
-    from irongeometry_freecad import commands
+    from irongeometryconverter_freecad import commands
     check(True, "the workbench module imports inside FreeCAD")
 
     import Part
 
-    document = FreeCAD.newDocument("irongeometry_host_test")
+    document = FreeCAD.newDocument("irongeometryconverter_host_test")
     bracket = document.addObject("Part::Feature", "Bracket")
     # 40 x 20 x 10 mm. Every number below follows from this and is exact:
     # volume 8000, area 2*(800 + 400 + 200) = 2800, centroid (20, 10, 5).

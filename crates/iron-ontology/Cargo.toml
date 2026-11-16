@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "A machine-readable description of what IronGeometry contains and what can be done to it"
+description = "A machine-readable description of what IronGeometryConverter contains and what can be done to it"
 
 [dependencies]
 serde = { workspace = true }

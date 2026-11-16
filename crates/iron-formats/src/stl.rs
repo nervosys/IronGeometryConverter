@@ -258,7 +258,7 @@ impl Exporter for StlBinaryExporter {
         // The 80-byte header is free-form. Recording the unit here is the only
         // place STL can carry it at all, and several tools display it.
         let mut header = format!(
-            "IronGeometry {} units={}",
+            "IronGeometryConverter {} units={}",
             context.object_name(),
             document.frame.unit.name()
         )
@@ -266,7 +266,7 @@ impl Exporter for StlBinaryExporter {
         header.resize(BINARY_HEADER, 0);
         // A binary STL whose header begins "solid" is mistaken for ASCII by many
         // readers, which is exactly the trap the detector guards against.
-        // Starting with "IronGeometry" avoids putting that trap in other tools.
+        // Starting with "IronGeometryConverter" avoids putting that trap in other tools.
         out.extend_from_slice(&header);
         out.extend_from_slice(&(triangles.len() as u32).to_le_bytes());
 

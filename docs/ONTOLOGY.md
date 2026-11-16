@@ -154,7 +154,7 @@ correctable error rather than an argument that is silently ignored.
 
 `iron serve` is a Model Context Protocol server, not a protocol of this engine's
 own that happens to resemble one. A client that speaks MCP connects and works,
-with no shim written for IronGeometry in particular.
+with no shim written for IronGeometryConverter in particular.
 
 | Method | Answers with |
 |---|---|

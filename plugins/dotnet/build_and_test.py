@@ -33,7 +33,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-SOURCES = os.path.join(HERE, "IronGeometry.Net")
+SOURCES = os.path.join(HERE, "IronGeometryConverter.Net")
 
 # The runtime assemblies to compile against. These are implementation
 # assemblies rather than reference assemblies, which is not how a real project
@@ -94,14 +94,14 @@ def find_runtime() -> tuple[str, str] | None:
 
 def engine_library() -> str | None:
     """The built shared library, wherever cargo put it."""
-    explicit = os.environ.get("IRONGEOMETRY_LIB")
+    explicit = os.environ.get("IRONGEOMETRYCONVERTER_LIB")
     if explicit and os.path.isfile(explicit):
         return explicit
 
     name = {
-        "Windows": "irongeometry.dll",
-        "Darwin": "libirongeometry.dylib",
-    }.get(platform.system(), "libirongeometry.so")
+        "Windows": "irongeometryconverter.dll",
+        "Darwin": "libirongeometryconverter.dylib",
+    }.get(platform.system(), "libirongeometryconverter.so")
 
     candidates = [os.path.join(ROOT, "target", "release", name)]
     # `CARGO_TARGET_DIR` moves the build output, which this machine does.
@@ -159,7 +159,7 @@ def main() -> int:
 
         assembly = os.path.join(out, "SmokeTest.dll").replace("\\", "/")
         options.append(f'-out:"{assembly}"')
-        for source in ("IronGeometry.cs", "SmokeTest.cs"):
+        for source in ("IronGeometryConverter.cs", "SmokeTest.cs"):
             options.append(f'"{os.path.join(SOURCES, source).replace(chr(92), "/")}"')
 
         response = os.path.join(out, "csc.rsp")

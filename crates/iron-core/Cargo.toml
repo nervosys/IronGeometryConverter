@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Core identifiers, units, tolerances and differentiable linear algebra for IronGeometry"
+description = "Core identifiers, units, tolerances and differentiable linear algebra for IronGeometryConverter"
 
 [dependencies]
 iron-autodiff.workspace = true

@@ -1,9 +1,9 @@
-# IronGeometry
+# IronGeometryConverter
 
 **An agentic-first, fully differentiable 3D geometry storage and processing
 engine.**
 
-IronGeometry is the mid-level glue between 3D model data at rest and the
+IronGeometryConverter is the mid-level glue between 3D model data at rest and the
 programs that compute with it — CAD, physics engines, FEA/FEM, CFD and other
 multiphysics. It reads and writes the formats those programs speak, keeps what
 each of them cares about, streams models too large to hold in memory, and
@@ -14,7 +14,7 @@ than only converted.
                         CAD · scans · sensors
                                  │
         ┌────────────────────────┴────────────────────────┐
-        │                  IronGeometry                   │
+        │              IronGeometryConverter              │
         │  12 formats · repair · tiling · encodings ·     │
         │  gradients                                      │
         └──────┬──────────────────────────────────┬───────┘
@@ -280,10 +280,10 @@ cargo test --workspace                # 640 tests
 python -m unittest discover plugins/tests   # 31 tests
 python plugins/tests/run_in_hosts.py   # and inside the hosts that are installed
 #   FreeCAD 1.1.3: 14 checks | Unreal 5.8: 21 checks, building the plugin first
-# Link the *import* library, not the static one: `-lirongeometry` would pick
-# `irongeometry.lib`, which on Windows is the staticlib and pulls in all of std.
-clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c   target/release/irongeometry.dll.lib -o abi_smoke && ./abi_smoke     # Windows
-clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c   -L target/release -lirongeometry -o abi_smoke && ./abi_smoke        # Linux/macOS
+# Link the *import* library, not the static one: `-lirongeometryconverter` would pick
+# `irongeometryconverter.lib`, which on Windows is the staticlib and pulls in all of std.
+clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c   target/release/irongeometryconverter.dll.lib -o abi_smoke && ./abi_smoke     # Windows
+clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c   -L target/release -lirongeometryconverter -o abi_smoke && ./abi_smoke        # Linux/macOS
 
 iron ontology                         # everything the engine can do
 iron info bracket.step --topology     # what a file holds, and whether it is sound
@@ -322,7 +322,7 @@ lost in conversion: the node hierarchy will be flattened and instancing baked;
 ## From Python
 
 ```python
-import irongeometry as ig
+import irongeometryconverter as ig
 
 with ig.World() as w:
     w.load("bracket.step")          # units come from the file

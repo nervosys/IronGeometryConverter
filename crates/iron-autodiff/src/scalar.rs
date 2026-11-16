@@ -1,4 +1,4 @@
-//! The numeric interface every geometry algorithm in IronGeometry is written
+//! The numeric interface every geometry algorithm in IronGeometryConverter is written
 //! against.
 //!
 //! The method set is deliberately the *intersection* of what geometry needs and

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "The `iron` command-line interface to IronGeometry"
+description = "The `iron` command-line interface to IronGeometryConverter"
 
 [[bin]]
 name = "iron"

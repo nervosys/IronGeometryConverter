@@ -51,7 +51,7 @@ pub enum Format {
     Step,
     /// USD in its ASCII form, the text layer Omniverse and Isaac Sim read.
     Usda,
-    /// IronGeometry's own tiled container.
+    /// IronGeometryConverter's own tiled container.
     Igx,
 }
 
