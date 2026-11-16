@@ -38,15 +38,16 @@ fn resolve(raw: i64, count: usize, line: usize, what: &str) -> Result<usize> {
     let index = if raw > 0 {
         raw as usize - 1
     } else if raw < 0 {
-        let from_end = (-raw) as usize;
-        if from_end > count {
+        // `unsigned_abs`, not `-raw`: negating i64::MIN overflows.
+        let from_end = raw.unsigned_abs();
+        if from_end > count as u64 {
             return Err(IronError::parse(
                 "obj",
                 Location::Line(line),
                 format!("{what} index {raw} counts back past the start of {count} entries"),
             ));
         }
-        count - from_end
+        count - from_end as usize
     } else {
         return Err(IronError::parse(
             "obj",
@@ -83,6 +84,9 @@ impl Importer for ObjImporter {
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
         let text = String::from_utf8_lossy(bytes);
+        // A leading byte-order mark would otherwise glue itself to the first
+        // keyword and make it unrecognisable.
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
 
         let mut positions: Vec<Vec3<f64>> = Vec::new();
         let mut uvs: Vec<Vec2<f64>> = Vec::new();
@@ -178,11 +182,15 @@ impl Importer for ObjImporter {
                     // most exporters use one or the other, and treating them
                     // alike keeps a file that uses `g` from collapsing into a
                     // single unnamed blob.
+                    // The active material is state of the file, not of the
+                    // object: it holds until the next `usemtl`.
                     if !current.sizes.is_empty() {
+                        let carried = current.active_material;
                         objects.push(std::mem::replace(
                             &mut current,
                             ObjObject::new(words.get(1).unwrap_or(&"object").to_string()),
                         ));
+                        current.active_material = carried;
                     } else {
                         current.name = words.get(1).unwrap_or(&"object").to_string();
                     }
@@ -588,6 +596,47 @@ mod tests {
         let doc = read("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n").unwrap();
         assert_eq!(doc.meshes[0].num_faces(), 1);
         assert_eq!(doc.meshes[0].indices, vec![0, 1, 2]);
+    }
+
+    /// `f -9223372036854775808 1 2` negated `i64::MIN` to find how far back the
+    /// index counts, which overflows: a panic in debug builds and a wrapped,
+    /// wrong index in release. It has to be an ordinary error.
+    #[test]
+    fn the_most_negative_index_is_an_error_not_an_overflow() {
+        let err = read("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -9223372036854775808 1 2\n").unwrap_err();
+        assert!(err.to_string().contains("counts back past the start"), "{err}");
+    }
+
+    /// A UTF-8 byte-order mark made the first keyword `\u{FEFF}v`, which matched
+    /// nothing and was skipped without complaint, so every later index shifted
+    /// by one.
+    #[test]
+    fn a_leading_byte_order_mark_does_not_swallow_the_first_statement() {
+        let doc = read("\u{FEFF}v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        assert_eq!(doc.meshes[0].num_vertices(), 3);
+        assert_eq!(doc.meshes[0].positions[0], Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(doc.meshes[0].positions[1], Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    /// `usemtl` holds until the next `usemtl`, whatever `o` or `g` lines come
+    /// between. A new object used to start with no material, so the second
+    /// object of `usemtl a / o one / f / o two / f` lost its material.
+    #[test]
+    fn the_active_material_persists_across_a_new_object() {
+        let doc = read(
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl steel\n\
+             o one\nf 1 2 3\no two\nf 1 2 3\n",
+        )
+        .unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        for mesh in &doc.meshes {
+            let ids = mesh
+                .attributes
+                .get(names::MATERIAL)
+                .and_then(|a| a.data.as_ints())
+                .unwrap_or_else(|| panic!("`{}` lost its material", mesh.name));
+            assert_eq!(ids, &[0][..], "{}", mesh.name);
+        }
     }
 
     #[test]

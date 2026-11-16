@@ -27,19 +27,23 @@ impl Importer for OffImporter {
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
         let text = String::from_utf8_lossy(bytes);
+        // A leading byte-order mark would otherwise become part of the magic.
+        let text = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
 
         // Strip comments and blank lines, keeping the original line numbers for
-        // error messages.
-        let mut tokens: Vec<(usize, &str)> = Vec::new();
+        // error messages. The line structure is kept: OFF is line-oriented, and
+        // the width of a vertex line or the tail of a face line is only
+        // knowable from the line itself.
+        let mut lines: Vec<(usize, Vec<&str>)> = Vec::new();
         for (number, line) in text.lines().enumerate() {
             let content = line.split('#').next().unwrap_or("");
-            for word in content.split_whitespace() {
-                tokens.push((number + 1, word));
+            let words: Vec<&str> = content.split_whitespace().collect();
+            if !words.is_empty() {
+                lines.push((number + 1, words));
             }
         }
 
-        let mut at = 0usize;
-        let magic = tokens.first().map(|(_, w)| *w).unwrap_or("");
+        let magic = lines.first().and_then(|(_, w)| w.first().copied()).unwrap_or("");
         if !matches!(magic, "OFF" | "COFF" | "NOFF" | "CNOFF" | "STOFF") {
             return Err(IronError::parse(
                 "off",
@@ -47,70 +51,129 @@ impl Importer for OffImporter {
                 format!("expected the file to begin with OFF, found `{magic}`"),
             ));
         }
-        // COFF adds per-vertex colour, NOFF adds normals. Both put the extra
-        // values after the coordinates on each vertex line, which the trailing
-        // values are simply skipped past below.
-        at += 1;
 
-        let number = |at: &mut usize, what: &str| -> Result<f64> {
-            let (line, word) = *tokens.get(*at).ok_or_else(|| {
-                IronError::parse(
-                    "off",
-                    Location::Unknown,
-                    format!("the file ends where {what} was expected"),
-                )
-            })?;
-            *at += 1;
-            word.parse::<f64>().map_err(|_| {
-                IronError::parse(
-                    "off",
-                    Location::Line(line),
-                    format!("expected {what}, found `{word}`"),
-                )
-            })
-        };
-
-        let vertex_count = number(&mut at, "the vertex count")? as usize;
-        let face_count = number(&mut at, "the face count")? as usize;
-        // The edge count is declared and ignored; see the module docs.
-        let _ = number(&mut at, "the edge count")?;
-
-        // Vertices may carry extra columns (colour, normals). The count of
-        // values per vertex is inferred from how many remain before the faces.
-        // Bounded by what is left to read, not by what the header claims: each
-        // vertex needs at least three numbers, so the file cannot hold more
-        // than a third of the remaining tokens however many it says.
-        let mut positions = Vec::with_capacity(crate::format::reserve_for(
-            vertex_count,
-            tokens.len().saturating_sub(at) / 3,
-        ));
-        let extra = infer_vertex_extras(&tokens, at, vertex_count, face_count);
-        for _ in 0..vertex_count {
-            let x = number(&mut at, "a vertex coordinate")?;
-            let y = number(&mut at, "a vertex coordinate")?;
-            let z = number(&mut at, "a vertex coordinate")?;
-            positions.push(Vec3::new(x, y, z));
-            at += extra;
-        }
-
-        let mut indices = Vec::new();
-        let mut sizes = Vec::new();
-        for face in 0..face_count {
-            let corners = number(&mut at, "a face's corner count")? as usize;
-            if corners < 3 {
+        // The three counts follow the magic word, usually on the next line but
+        // occasionally on the same one. Whatever line holds the third count ends
+        // the header.
+        let mut counts: Vec<f64> = Vec::new();
+        let mut row = 0usize;
+        while counts.len() < 3 {
+            let Some((line, words)) = lines.get(row) else {
                 return Err(IronError::parse(
                     "off",
                     Location::Unknown,
+                    "the file ends where the vertex, face and edge counts were expected",
+                ));
+            };
+            let skip = usize::from(row == 0);
+            for word in &words[skip..] {
+                if counts.len() == 3 {
+                    break;
+                }
+                counts.push(word.parse::<f64>().map_err(|_| {
+                    IronError::parse(
+                        "off",
+                        Location::Line(*line),
+                        format!("expected a count, found `{word}`"),
+                    )
+                })?);
+            }
+            row += 1;
+        }
+        let vertex_count = counts[0] as usize;
+        let face_count = counts[1] as usize;
+        // The edge count (`counts[2]`) is declared and ignored; see the module
+        // docs.
+
+        // Vertices may carry extra columns (colour, normals). Each vertex is one
+        // line, so the extras are simply the words after the first three; their
+        // number is never needed. Bounded by the lines left, not by what the
+        // header claims, so a lying count cannot reserve more than the file
+        // could hold.
+        let mut positions = Vec::with_capacity(crate::format::reserve_for(
+            vertex_count,
+            lines.len().saturating_sub(row),
+        ));
+        for _ in 0..vertex_count {
+            let Some((line, words)) = lines.get(row) else {
+                return Err(IronError::parse(
+                    "off",
+                    Location::Unknown,
+                    "the file ends where a vertex was expected",
+                ));
+            };
+            row += 1;
+            if words.len() < 3 {
+                return Err(IronError::parse(
+                    "off",
+                    Location::Line(*line),
+                    format!("a vertex needs 3 coordinates, found {}", words.len()),
+                ));
+            }
+            let mut p = [0.0f64; 3];
+            for (axis, word) in words.iter().take(3).enumerate() {
+                p[axis] = word.parse::<f64>().map_err(|_| {
+                    IronError::parse(
+                        "off",
+                        Location::Line(*line),
+                        format!("expected a vertex coordinate, found `{word}`"),
+                    )
+                })?;
+            }
+            positions.push(Vec3::new(p[0], p[1], p[2]));
+        }
+
+        // One face per line: the corner count, that many indices, and then
+        // possibly a colour, which is ignored along with anything else trailing.
+        let mut indices = Vec::new();
+        let mut sizes = Vec::new();
+        for face in 0..face_count {
+            let Some((line, words)) = lines.get(row) else {
+                return Err(IronError::parse(
+                    "off",
+                    Location::Unknown,
+                    "the file ends where a face was expected",
+                ));
+            };
+            row += 1;
+            let line = *line;
+            let corners = words[0].parse::<usize>().map_err(|_| {
+                IronError::parse(
+                    "off",
+                    Location::Line(line),
+                    format!("expected a face's corner count, found `{}`", words[0]),
+                )
+            })?;
+            if corners < 3 {
+                return Err(IronError::parse(
+                    "off",
+                    Location::Line(line),
                     format!("face {face} declares {corners} corners; a face needs at least 3"),
                 ));
             }
+            if words.len() - 1 < corners {
+                return Err(IronError::parse(
+                    "off",
+                    Location::Line(line),
+                    format!(
+                        "face {face} declares {corners} corners but its line has {}",
+                        words.len() - 1
+                    ),
+                ));
+            }
             sizes.push(corners as u32);
-            for _ in 0..corners {
-                let index = number(&mut at, "a face index")? as usize;
+            for word in &words[1..=corners] {
+                let index = word.parse::<usize>().map_err(|_| {
+                    IronError::parse(
+                        "off",
+                        Location::Line(line),
+                        format!("expected a face index, found `{word}`"),
+                    )
+                })?;
                 if index >= vertex_count {
                     return Err(IronError::parse(
                         "off",
-                        Location::Unknown,
+                        Location::Line(line),
                         format!(
                             "face {face} refers to vertex {index}, but there are only {vertex_count}"
                         ),
@@ -118,10 +181,6 @@ impl Importer for OffImporter {
                 }
                 indices.push(index as u32);
             }
-            // A face line may be followed by colour components, which are
-            // skipped by advancing to the next integer that could be a corner
-            // count. Detecting that reliably is not possible in general, so
-            // trailing face colour is simply not read.
         }
 
         let mut mesh = if sizes.iter().all(|s| *s == 3) {
@@ -140,49 +199,6 @@ impl Importer for OffImporter {
         document.add_mesh_node(mesh, None)?;
         document.record("import_off", format!("{vertex_count} vertices, {face_count} faces"));
         Ok(document)
-    }
-}
-
-/// How many extra numbers each vertex line carries beyond its three coordinates.
-///
-/// Inferred by counting: the face block's own size is known from the corner
-/// counts only after it is read, so instead the total remaining tokens are
-/// divided out. Returns 0 when the arithmetic does not work out cleanly, which
-/// is the safe answer — a plain OFF file.
-fn infer_vertex_extras(
-    tokens: &[(usize, &str)],
-    at: usize,
-    vertex_count: usize,
-    face_count: usize,
-) -> usize {
-    if vertex_count == 0 {
-        return 0;
-    }
-    let remaining = tokens.len().saturating_sub(at);
-    // Each face contributes at least 4 tokens (a count and three corners).
-    //
-    // Saturating, not plain arithmetic: both counts come from the header and
-    // are as attacker-controlled as any other field, so `face_count * 4`
-    // overflows on a large enough claim. With overflow checks on that is a
-    // panic, and without them it is worse — the product wraps to something
-    // small, the `remaining <` guard below passes when it should not, and the
-    // subtraction after it wraps in turn. Saturating at `usize::MAX` keeps the
-    // guard doing what it reads as doing: a claim too large to be satisfied
-    // fails it rather than sailing through it.
-    let minimum_faces = face_count.saturating_mul(4);
-    let vertex_tokens = vertex_count.saturating_mul(3);
-    let needed = minimum_faces.saturating_add(vertex_tokens);
-    if remaining < needed {
-        return 0;
-    }
-    // Only trust the inference when it divides exactly and is a plausible width:
-    // 3 for normals, 3 or 4 for colour.
-    let spare = remaining - needed;
-    let per_vertex = spare / vertex_count;
-    if per_vertex.saturating_mul(vertex_count) == spare && (1..=4).contains(&per_vertex) {
-        per_vertex
-    } else {
-        0
     }
 }
 
@@ -256,37 +272,58 @@ mod tests {
         assert!(!format!("{error}").is_empty());
     }
 
-    /// The counts above are refused before anything is reserved, but they still
-    /// reach `infer_vertex_extras`, which multiplied them. Found by the fuzz
-    /// target in `fuzz/` after the reservation bomb was fixed:
-    ///
-    /// ```text
-    /// panicked at off.rs:164: attempt to multiply with overflow
-    /// ```
-    ///
-    /// The panic is the *lucky* outcome, and only happens where overflow checks
-    /// are on. Without them the product wraps to something small, the guard
-    /// that is supposed to reject an impossible claim passes instead, and the
-    /// subtraction after it wraps too. A bounds check that computes its bound
-    /// by wrapping is not a bounds check.
+    /// The counts above are refused before anything is reserved. Counts too
+    /// large to multiply used to reach `infer_vertex_extras` and overflow it
+    /// (found by the fuzz target); the inference is gone, but a claim past the
+    /// range of `usize` arithmetic must still be an error rather than a panic.
     #[test]
-    fn header_counts_too_large_to_multiply_do_not_overflow_the_inference() {
-        // Large enough that `face_count * 4` leaves `usize`.
-        let huge = usize::MAX / 2;
-        let tokens: Vec<(usize, &str)> = vec![(1, "0.0"); 64];
-
-        assert_eq!(super::infer_vertex_extras(&tokens, 0, huge, huge), 0);
-        assert_eq!(super::infer_vertex_extras(&tokens, 0, 1, usize::MAX), 0);
-        assert_eq!(super::infer_vertex_extras(&tokens, 0, usize::MAX, 1), 0);
+    fn header_counts_too_large_to_multiply_do_not_overflow() {
+        for header in [
+            "9223372036854775807 9223372036854775807 0",
+            "1 18446744073709551615 0",
+            "18446744073709551615 1 0",
+        ] {
+            let text = format!("OFF\n{header}\n0 0 0\n");
+            assert!(read(&text).is_err(), "{header}");
+        }
     }
 
-    /// The inference still has to work, or the guard above would be satisfied by
-    /// returning 0 for everything.
+    /// A valid quad OFF -- four vertices, four quads -- was rejected with
+    /// "face 0 refers to vertex 4". The width of a vertex line was inferred
+    /// from the total token count, which four 4-corner faces happen to make
+    /// divide as a one-column extra, so every vertex was read four tokens
+    /// wide. The vertex block is now read a line at a time.
     #[test]
-    fn a_plausible_extra_width_is_still_inferred() {
-        // 2 vertices, 0 faces, 3 position tokens + 3 extra tokens each.
-        let tokens: Vec<(usize, &str)> = vec![(1, "0.0"); 12];
-        assert_eq!(super::infer_vertex_extras(&tokens, 0, 2, 0), 3);
+    fn a_quad_mesh_is_not_mistaken_for_one_with_vertex_extras() {
+        let doc = read(
+            "OFF\n4 4 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n\
+             4 0 1 2 3\n4 0 1 2 3\n4 0 1 2 3\n4 0 1 2 3\n",
+        )
+        .unwrap();
+        assert_eq!(doc.meshes[0].num_vertices(), 4);
+        assert_eq!(doc.meshes[0].num_faces(), 4);
+        assert_eq!(doc.meshes[0].positions[2], Vec3::new(1.0, 1.0, 0.0));
+    }
+
+    /// A face line may end in a colour (`3 0 1 2 255 0 0`). Its first colour
+    /// component was read as the next face's corner count.
+    #[test]
+    fn a_per_face_colour_is_not_read_as_the_next_face() {
+        let doc = read(
+            "OFF\n4 2 0\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n\
+             3 0 1 2 255 0 0\n3 1 3 2 0 255 0 128\n",
+        )
+        .unwrap();
+        assert_eq!(doc.meshes[0].num_faces(), 2);
+        assert_eq!(doc.meshes[0].indices, vec![0, 1, 2, 1, 3, 2]);
+    }
+
+    /// A UTF-8 byte-order mark turned the magic into `\u{FEFF}OFF`, and the file
+    /// was refused as not being OFF at all.
+    #[test]
+    fn a_leading_byte_order_mark_does_not_hide_the_magic_word() {
+        let doc = read("\u{FEFF}OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n").unwrap();
+        assert_eq!(doc.meshes[0].num_faces(), 1);
     }
 
     #[test]

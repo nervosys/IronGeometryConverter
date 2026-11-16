@@ -38,6 +38,27 @@ const BINARY_HEADER: usize = 80;
 /// Bytes per triangle record: 4 vectors of 3 floats, plus an attribute word.
 const BINARY_TRIANGLE: usize = 50;
 
+/// Whether `bytes` have exactly the length a binary STL declares for itself.
+///
+/// A binary file is an 80-byte header, a little-endian triangle count and
+/// fifty bytes per triangle, so its length is fixed by its own count. That is
+/// a far stronger signal than the header text, which is free-form and which
+/// some exporters start with `solid` -- and which can say `facet` or `vertex`
+/// too. An ASCII file matching it by accident would need its text to spell a
+/// count that happens to equal its own length.
+pub(crate) fn is_binary_sized(bytes: &[u8]) -> bool {
+    if bytes.len() < BINARY_HEADER + 4 {
+        return false;
+    }
+    let count = u32::from_le_bytes([
+        bytes[BINARY_HEADER],
+        bytes[BINARY_HEADER + 1],
+        bytes[BINARY_HEADER + 2],
+        bytes[BINARY_HEADER + 3],
+    ]) as u64;
+    bytes.len() as u64 == (BINARY_HEADER as u64 + 4) + count * BINARY_TRIANGLE as u64
+}
+
 fn frame(context: &ImportContext) -> CoordinateFrame {
     context.assume_frame.unwrap_or(ASSUMED_FRAME)
 }
@@ -121,6 +142,27 @@ impl Importer for StlAsciiImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
+        match self.read_text(bytes, context) {
+            // Detection from a file's first kilobyte cannot see its length, so a
+            // binary STL whose header begins `solid` can arrive here. If the
+            // bytes are exactly as long as a binary file declares itself to be,
+            // that is what they are: reading them as text finds no facets, and
+            // an empty mesh is not the answer.
+            Ok(document) if document.meshes.iter().all(|m| m.num_faces() == 0) => {
+                if is_binary_sized(bytes) {
+                    StlBinaryImporter.read(bytes, context)
+                } else {
+                    Ok(document)
+                }
+            }
+            Err(_) if is_binary_sized(bytes) => StlBinaryImporter.read(bytes, context),
+            other => other,
+        }
+    }
+}
+
+impl StlAsciiImporter {
+    fn read_text(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
         let text = String::from_utf8_lossy(bytes);
         let mut positions = Vec::new();
         let mut indices = Vec::new();
@@ -322,6 +364,42 @@ mod tests {
         doc.add_mesh_node(primitives::box_mesh(Vec3::splat(2.0)), None)
             .unwrap();
         doc
+    }
+
+    /// A binary file, one triangle, whose 80-byte header reads like ASCII STL.
+    fn binary_with_a_solid_facet_header() -> Vec<u8> {
+        let mut bytes = b"solid part\n facet normal 0 0 1\n vertex 0 0 0".to_vec();
+        bytes.resize(80, b' ');
+        bytes.extend_from_slice(&1u32.to_le_bytes());
+        let mut triangle = Vec::new();
+        for value in [0.0f32, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            triangle.extend_from_slice(&value.to_le_bytes());
+        }
+        triangle.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&triangle);
+        bytes
+    }
+
+    /// A binary STL whose header began `solid` and mentioned `facet` was
+    /// detected as ASCII, and the ASCII reader found no facet lines in it and
+    /// returned an empty mesh with no error. When the bytes are exactly as long
+    /// as a binary file declares, they are read as one.
+    #[test]
+    fn a_binary_file_misdetected_as_ascii_is_read_as_binary() {
+        let bytes = binary_with_a_solid_facet_header();
+        let doc = StlAsciiImporter
+            .read(&bytes, &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.meshes[0].num_faces(), 1);
+    }
+
+    #[test]
+    fn a_text_file_with_no_facets_is_still_an_empty_ascii_mesh() {
+        // The fallback applies only to bytes that are binary-shaped.
+        let doc = StlAsciiImporter
+            .read(b"solid empty\nendsolid empty\n", &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.meshes[0].num_faces(), 0);
     }
 
     fn round_trip(ascii: bool) -> Document<f64> {

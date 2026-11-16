@@ -350,7 +350,20 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
     // STL written by some tools, which is the classic trap. The distinguishing
     // test is whether the word `facet` appears in the text — a binary file's
     // 80-byte header is followed by a count and then raw floats.
-    if text.trim_start().starts_with("solid") {
+    //
+    // The header text is not enough on its own, though: a binary file may name
+    // itself `solid ... facet ...` and be detected as ASCII, then read as an
+    // empty mesh. A binary file's length is fixed by its own triangle count, so
+    // when the whole file is in `head` that identity settles it. (From
+    // `detect_path` only the first kilobyte is, and the ASCII importer applies
+    // the same test to the full bytes.)
+    if text.trim_start_matches('\u{FEFF}').trim_start().starts_with("solid") {
+        if crate::stl::is_binary_sized(head) {
+            return certain(
+                Format::StlBinary,
+                "the length is exactly 84 + 50 bytes per declared triangle",
+            );
+        }
         if text.contains("facet") || text.contains("vertex") {
             return certain(Format::StlAscii, "an STL header followed by facet records");
         }
@@ -431,6 +444,29 @@ mod tests {
         binary.extend_from_slice(&[0u8; 50]);
         let d = detect(&binary, Some(&at("a.stl"))).unwrap();
         assert_eq!(d.format, Format::StlBinary, "{}", d.reason);
+    }
+
+    /// A binary STL whose header began `solid` and contained `facet` or
+    /// `vertex` was detected as ASCII and then read as an empty mesh. Its
+    /// length is exactly 84 + 50 bytes per declared triangle, which no text
+    /// file has by accident, and which settles it whatever the header says.
+    #[test]
+    fn a_binary_stl_whose_header_mentions_facets_is_still_binary() {
+        let mut binary = b"solid x facet vertex".to_vec();
+        binary.resize(80, 0);
+        binary.extend_from_slice(&2u32.to_le_bytes());
+        binary.extend_from_slice(&[0u8; 100]);
+        let d = detect(&binary, Some(&at("a.stl"))).unwrap();
+        assert_eq!(d.format, Format::StlBinary, "{}", d.reason);
+    }
+
+    /// A byte-order mark in front of `solid` stopped the file being recognised
+    /// as STL at all, so detection fell through to the extension.
+    #[test]
+    fn a_byte_order_mark_does_not_hide_an_ascii_stl() {
+        let ascii = "\u{FEFF}solid cube\n facet normal 0 0 1\n".as_bytes();
+        let d = detect(ascii, None).unwrap();
+        assert_eq!(d.format, Format::StlAscii, "{}", d.reason);
     }
 
     #[test]
