@@ -79,7 +79,7 @@ impl ImportContext {
                 "this file references `{name}`, but it was read from memory so there is no directory to look in"
             ))
         })?;
-        let path = base.join(name);
+        let path = base.join(contained(name)?);
         std::fs::read(&path).map_err(|e| IronError::io("reading referenced file", &path, e))
     }
 
@@ -129,9 +129,39 @@ impl ExportContext {
                 "this format needs to write `{name}` beside the main file, but no directory was given"
             ))
         })?;
-        let path = base.join(name);
+        let path = base.join(contained(name)?);
         std::fs::write(&path, bytes).map_err(|e| IronError::io("writing sidecar", &path, e))
     }
+}
+
+/// A sidecar name, refused unless it stays within the directory it is joined to.
+///
+/// The name comes from inside the file being read — a glTF buffer URI, an OBJ
+/// `mtllib` — and the file may not be trusted. `Path::join` does not contain
+/// anything: an absolute name *replaces* the base, and `..` walks out of it. So
+/// a glTF whose buffer URI was `../secrets.txt` or `C:/Users/.../id_rsa` had
+/// that file read in as geometry, and a conversion then wrote its bytes out as
+/// vertex coordinates, readable by anyone who received the result. The path
+/// jail `GeometryWorld::resolve_path` applies to the file an agent names did not
+/// cover the files *that* file names.
+///
+/// Only plain names and `.` survive. That refuses some legitimate layouts — a
+/// `../textures/` folder shared between models — which is the right trade for a
+/// reference whose author is unknown.
+fn contained(name: &str) -> Result<&Path> {
+    use std::path::Component;
+    let path = Path::new(name);
+    let escapes = path
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
+    if escapes || name.is_empty() {
+        return Err(IronError::refused(format!(
+            "`{name}` is not a plain relative name beside the file; a referenced file must sit in \
+             the same directory or below it, because the reference comes from the file and the \
+             file may not be trusted"
+        )));
+    }
+    Ok(path)
 }
 
 /// Something that can read one format.
@@ -464,6 +494,41 @@ mod tests {
         let err = context.sidecar("materials.mtl").unwrap_err();
         assert!(err.to_string().contains("materials.mtl"), "{err}");
         assert!(err.to_string().contains("from memory"), "{err}");
+    }
+
+    /// A name taken from inside a file must not reach outside the directory
+    /// the file was read from. Found in the glTF reader: a buffer URI of
+    /// `../outside.txt`, or an absolute path, read that file in, and converting
+    /// the model to OBJ wrote its bytes back out as vertex coordinates.
+    #[test]
+    fn a_sidecar_name_cannot_leave_its_directory() {
+        let dir = std::env::temp_dir().join(format!("ig-sidecar-{}", std::process::id()));
+        let inner = dir.join("model");
+        std::fs::create_dir_all(inner.join("sub")).unwrap();
+        std::fs::write(dir.join("secret.txt"), b"not for you").unwrap();
+        std::fs::write(inner.join("ok.bin"), b"fine").unwrap();
+        std::fs::write(inner.join("sub").join("deep.bin"), b"also fine").unwrap();
+
+        let context = ImportContext::for_path(&inner.join("scene.gltf"));
+        let absolute = dir.join("secret.txt");
+        for hostile in [
+            "../secret.txt",
+            "sub/../../secret.txt",
+            absolute.to_str().unwrap(),
+            "",
+        ] {
+            let err = context.sidecar(hostile).expect_err(hostile);
+            assert!(err.to_string().contains("plain relative name"), "{hostile}: {err}");
+        }
+        assert_eq!(context.sidecar("ok.bin").unwrap(), b"fine");
+        assert_eq!(context.sidecar("./sub/deep.bin").unwrap(), b"also fine");
+
+        // Writing is held to the same boundary.
+        let export = ExportContext::for_path(&inner.join("out.obj"));
+        assert!(export.write_sidecar("../escaped.mtl", b"x").is_err());
+        assert!(!dir.join("escaped.mtl").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

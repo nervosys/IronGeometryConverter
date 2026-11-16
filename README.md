@@ -188,7 +188,7 @@ need N readers and N writers rather than N² converters.
 | OBJ + MTL | n-gons, per-corner UVs, materials |
 | PLY (ASCII, binary) | **arbitrary declared per-vertex fields** |
 | OFF | n-gons |
-| glTF / GLB | scene graph, instancing, PBR |
+| glTF / GLB | scene graph, instancing, PBR, point clouds |
 | USDA | stage units, up-axis, mesh prims |
 | STEP (AP203/214) | **exact analytic surfaces, units, B-rep topology** |
 | DXF | 3-D faces, polylines, `$INSUNITS` |
@@ -272,7 +272,7 @@ space — before fetching any of it.
 
 ```bash
 cargo build --release                 # engine, CLI and shared library
-cargo test --workspace                # 640 tests
+cargo test --workspace                # 709 tests
 
 # The plugins run against the real engine with their hosts stubbed; the FreeCAD
 # workbench and the Unreal subsystem additionally run inside the real

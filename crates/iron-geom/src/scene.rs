@@ -66,7 +66,8 @@ pub struct Material {
     pub ior: f32,
     pub double_sided: bool,
     /// Texture references by slot name: `base_color`, `normal`, `roughness`,
-    /// `metallic`, `occlusion`, `emissive`.
+    /// `metallic`, `metallic_roughness` (glTF's packed map: roughness in green,
+    /// metalness in blue), `occlusion`, `emissive`.
     pub textures: BTreeMap<String, String>,
     /// Anything the source format carried that has no slot above.
     pub extras: BTreeMap<String, String>,

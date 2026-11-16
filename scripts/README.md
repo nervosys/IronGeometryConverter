@@ -51,6 +51,31 @@ Three deliberate choices:
   with a message, because it may be doing something this script knows nothing
   about.
 
+## `gltf_check.py` — the glTF writer, checked by something that is not the writer
+
+```sh
+python -I scripts/gltf_check.py out/*.glb out/*.gltf
+```
+
+Standard library only. Checks a file against the glTF 2.0 specification's
+structural rules: every reference in range, top-level arrays non-empty, the node
+graph a forest, buffer views inside their buffers, accessors inside their views
+and aligned, `POSITION` bounds equal to the `f32` values actually stored,
+attribute counts agreeing within a primitive, indices in range, `TEXCOORD_n` and
+`COLOR_n` numbered without gaps, application attributes underscored, material
+factors in range and their extensions declared, and the GLB container's length,
+chunk order and padding.
+
+It was written from the specification, not from `gltf.rs`, so that the two do
+not share a misreading. It is a substitute for the Khronos glTF-Validator where
+that cannot be installed, not a replacement for it: the Khronos validator checks
+far more, and should be preferred when it is available.
+
+Before trusting a clean result, it was shown to catch four planted errors — a
+wrong `max`, a node made its own child, a dangling material index and a
+`TEXCOORD` set with a gap — and it finds the empty `meshes` and `nodes` arrays
+the previous writer produced for a document with nothing to place.
+
 ## Why these exist
 
 The security audit's last finding was not a defect in the code. It was that

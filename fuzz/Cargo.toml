@@ -56,6 +56,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "gltf_round_trip"
+path = "fuzz_targets/gltf_round_trip.rs"
+test = false
+doc = false
+bench = false
+
 # Fuzzing an unoptimised parser mostly measures the debug build. Keep the
 # release profile's overflow checks, though: an arithmetic overflow that wraps
 # silently is exactly the kind of bug a fuzzer should be catching here, and a

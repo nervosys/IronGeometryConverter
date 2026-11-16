@@ -17,6 +17,7 @@ cargo +nightly fuzz run read_as_format  -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run read_named      -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run postprocess_imported -- -max_total_time=300 -max_len=65536
 cargo +nightly fuzz run store_decode    -- -max_total_time=300 -max_len=65536
+cargo +nightly fuzz run gltf_round_trip -- -max_total_time=300 -max_len=65536
 ```
 
 Without `-max_total_time` a run continues until it finds something or you stop
@@ -168,7 +169,7 @@ the three reader targets had collectively been over for tens of minutes. A new
 target brings a new corpus and a different route into the same code, which is
 worth something regardless of what it was pointed at.
 
-## The five targets
+## The six targets
 
 **`read_detected`** feeds arbitrary bytes to `Registry::read`, which sniffs the
 format and dispatches. This is the real front door, so a crash here is reachable
@@ -208,6 +209,18 @@ plugins and the MCP server all arrive with a path — and it is the only way to
 reach a format that carries no signature at all. It also exercises the
 disagreement path, where the bytes say one thing and the name says another; the
 rule the engine holds there is that the bytes win.
+
+**`gltf_round_trip`** reads arbitrary bytes as glTF (or GLB, when they start
+with the magic), and whatever reads is written back in both containers and read
+again. Two properties are asserted rather than merely survived: the writer
+accepts every document the reader produces, and the triangles and points that
+went in come back out. Vertex and object counts are not compared — the writer
+splits vertices to carry per-corner data and merges primitives that share a
+vertex set, both of which change those counts without changing the geometry.
+
+It exists because glTF's next step after reading is almost always writing, to
+whatever runtime wanted the model. Seed it from glTF and GLB files only; the
+other formats never get past its choice of reader.
 
 The format and extension lists in `read_as_format` and `read_named` are written
 out with no wildcard arm, so a format added to `Format` without a line there

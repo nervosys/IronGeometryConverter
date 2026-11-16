@@ -2,7 +2,8 @@
 
 Assessed 16 September 2026, against `847d376`, then re-checked after the
 hardening this document describes. Frameworks: CVE/RustSec, MITRE ATT&CK,
-NIST FIPS, CMMC 2.0.
+NIST FIPS, CMMC 2.0. Findings 16–18 were added on 16 November 2026, found while
+bringing the glTF reader up to the full 2.0 specification.
 
 The audit was asked for in two parts — *do we leak private data*, and *assess
 against those four frameworks* — and the answers came out differently enough to
@@ -611,17 +612,105 @@ over tens of minutes. Fuzzing and reading find different things: mutation is
 poor at *absence* — a missing `bufferView`, a missing `validate()` — and reading
 is poor at the arithmetic interactions fuzzing walks straight into.
 
+### 16. A glTF node cycle overflowed the stack — fixed
+
+Found on 16 November 2026, while bringing the glTF reader up to the full 2.0
+specification. Not by a fuzzer: by reading the node walk, which recursed into
+`children` with no record of where it had been.
+
+```json
+{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+ "nodes":[{"name":"a","children":[1]},{"name":"b","children":[0]}]}
+```
+
+120 bytes. Measured on the release CLI:
+
+    thread 'main' has overflowed its stack
+
+This is worse in kind than the panics in earlier findings. `iron-ffi` wraps
+every call in `catch_unwind`, so a panic reaching a plugin becomes an error the
+host can show. A stack overflow is not a panic; it cannot be caught, and it
+ends the process — which, through a plugin, is Blender, Unreal or FreeCAD, with
+whatever the user had not saved. T1499.004 (application or system
+exploitation), CWE-674.
+
+The walk is now iterative over an explicit stack, with a visited set. A node
+reached a second time — a cycle, or a node listed under two parents, which the
+specification forbids — is skipped and counted in the provenance, which turns
+either into a valid forest. Depth is capped at 1,024: an *acyclic* chain a
+hundred thousand nodes deep is cheap to write, and every later
+`Scene::world_transform` walks to the root, so it would make each operation on
+the scene quadratic in the file. A related defect fell out of the same reading:
+a file with no `scenes` had every node treated as a root, so each child was
+placed twice. Tests hold all three: the cycle, the depth limit at and past
+1,024, and the unclaimed-root rule.
+
+### 17. A file's own references could reach outside its directory — fixed
+
+`ImportContext::sidecar` resolved a name *from inside the file* — a glTF buffer
+URI, an OBJ `mtllib` — with `base_dir.join(name)`. Finding 5 already recorded
+what `Path::join` does with an absolute argument, and fixed it for the paths an
+agent names. It did not reach the paths the *file* names.
+
+Measured, with a glTF whose buffer URI was `../outside.txt`:
+
+    $ iron convert escape.gltf leaked.obj
+    v 115 101 99
+    v 114 101 116
+
+`s`, `e`, `c`, `r`, `e`, `t`: the file beside the model's directory, read in as a
+`u8` position accessor and written back out as vertex coordinates. An absolute
+URI worked the same way. The exposure is any file the process can read,
+delivered to whoever receives the converted model — the shape of a pipeline that
+converts uploaded assets. T1005 (data from local system), CWE-22.
+
+`sidecar` and `write_sidecar` now accept only plain relative names: any root,
+drive prefix or `..` component is refused, with a message saying the name came
+from the file and the file may not be trusted. That is stricter than the
+specification, which allows `..` in a relative URI, and it refuses one
+legitimate layout — a texture folder shared between sibling models — which is
+the right trade for a reference whose author is unknown. One test covers
+`../`, `sub/../../`, an absolute path and the empty name, that ordinary and
+nested names still resolve, and that writing is held to the same boundary.
+
+### 18. A `%` before a multi-byte character panicked the glTF reader — fixed
+
+`percent_decode` sliced the URI with `&text[i + 1..i + 3]`, a byte range on a
+`str`. When the character after `%` is multi-byte, the slice ends inside it:
+
+    $ iron info pct.gltf        # buffer uri "%aé.bin", 70 bytes
+    end byte index 3 is not a char boundary; it is inside 'é'
+    exit 101
+
+Contained by `catch_unwind` at the C ABI, so a plugin host saw an error rather
+than a crash; the CLI and any direct Rust caller saw a panic. The decoder now
+works on bytes. Neither this nor finding 16 was reached by the fuzz targets,
+for the reason finding 15 gave: mutation rarely produces a structure — a second
+node naming the first, a `%` followed by a valid UTF-8 sequence inside a JSON
+string — that reading finds immediately.
+
+That is also why the glTF work added a sixth target, `gltf_round_trip`, which
+reads, writes back in both containers and reads again, asserting that anything
+the reader accepts the writer can write and that no triangle or point is lost on
+the way.
+
 ## Framework summary
 
 | Framework | Status |
 |---|---|
 | CVE / RustSec | 0 advisories, 52 crates. Now enforced by `cargo deny`. |
-| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10, 12, 13 and 14). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
+| MITRE ATT&CK | T1204.002 + T1499.001 closed (findings 1, 8, 9, 10, 12, 13 and 14). T1499.004 closed (findings 16 and 18). T1005 closed for file-supplied references (finding 17). T1195.001 addressed (finding 3). T1565.001 documented, uncontrolled (finding 4). |
 | NIST FIPS | Not FIPS-validated and does not claim to be. The one cryptographic primitive is named, with its limits, in `SECURITY.md`. |
 | CMMC 2.0 | CM.L2-3.4.2, IR.L2-3.6.1 and AC.L1-3.1.1 / AC.L2-3.1.3 addressed. The access-control and audit families are largely N/A to a library with no users, sessions, or network surface — an integrator inherits them, they are not satisfied here. |
 
 ## What changed
 
+- The glTF reader builds the node graph iteratively, skips a node reached twice,
+  and caps depth at 1,024 (finding 16).
+- `ImportContext::sidecar` and `ExportContext::write_sidecar` accept only plain
+  relative names (finding 17).
+- `percent_decode` works on bytes (finding 18), and a sixth fuzz target,
+  `gltf_round_trip`, holds the writer to what the reader accepts.
 - `IgxReader::open` bounds its manifest reservation by the file, with a
   regression test carrying the fuzzer's input (finding 8).
 - `off::infer_vertex_extras` is saturating, so a header count cannot wrap the

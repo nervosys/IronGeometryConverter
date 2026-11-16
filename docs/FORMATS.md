@@ -114,9 +114,52 @@ engine earns its keep: sending a Z-up millimetre CAD part to a Y-up metre
 runtime is exactly the trip that otherwise produces a model lying on its side at
 a thousand times its size.
 
-Interleaved attributes are read with their `byteStride`; ignoring it reads the
-normals as positions. Non-triangle primitive modes are skipped *and reported*,
-rather than read as triangles and silently wrong.
+The reader implements the whole glTF 2.0 accessor model — interleaved views read
+with their `byteStride`, `sparse` substitution, `normalized` integers, and the
+four-byte column padding of small matrices — with every read bounded by its
+buffer view as well as its buffer.
+
+| glTF | Document | |
+|---|---|---|
+| node hierarchy, TRS or matrix | scene nodes | both ways |
+| a mesh used by several nodes | one mesh, several nodes | both ways |
+| `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` | triangle mesh | strips and fans unrolled on read |
+| `POINTS` | point cloud | both ways |
+| `NORMAL`, `TANGENT`, `TEXCOORD_n`, `COLOR_n` | `normal`, `tangent`, `uv`/`uvN`, `color`/`colorN` | both ways |
+| `_NAME` application attributes | attribute `NAME` | both ways |
+| primitives sharing vertex data | one mesh with a per-face `material` | both ways |
+| primitives with their own vertex data | a child node per material | read |
+| metallic-roughness PBR, alpha mode, texture URIs | `Material` | both ways |
+| `KHR_materials_emissive_strength`, `KHR_materials_ior`, `KHR_mesh_quantization` | folded into the values | both ways |
+| `extras` on nodes and materials | node metadata, material extras | both ways |
+
+Four decisions worth knowing:
+
+- **Corner and face attributes split vertices on export.** glTF attributes are
+  per vertex, so an OBJ's UV seams, a flat normal or a solver's per-face result
+  would otherwise be dropped — which this writer used to do. A vertex is split
+  once per distinct combination of values its corners carry, and no further.
+- **The scene graph is written as it is.** One glTF node per document node, with
+  its local transform, and one glTF mesh per distinct geometry-and-material
+  combination. A part placed a thousand times is stored once.
+- **A required extension the reader lacks is refused by name.** Draco and
+  meshopt compression are the cases that matter: their accessors carry no
+  buffer view, which the specification defines as zeros, so reading past the
+  extension would not fail — it would put every vertex at the origin.
+- **The default scene is the one `scene` names**, and with no scene at all the
+  roots are the nodes no other node claims as a child.
+
+Read and reported in the provenance, never dropped silently: lines (the
+document's curves cannot be placed in a scene), skins and `JOINTS_n`/`WEIGHTS_n`,
+animations, morph targets, cameras, extensions used but not implemented, and
+images embedded in the file's buffers — a `Material` holds texture references,
+so an image beside the file keeps its URI and one inside it does not.
+
+The writer's output is checked against the specification's structural rules by
+[`scripts/gltf_check.py`](../scripts/gltf_check.py), written from the
+specification rather than from the writer — 156 files across every format the engine reads, and their re-exports,
+all clean. The same checker finds the empty top-level arrays the previous
+writer produced for a document with no meshes.
 
 ### USDA
 
