@@ -55,7 +55,10 @@ impl Importer for OffImporter {
         // The three counts follow the magic word, usually on the next line but
         // occasionally on the same one. Whatever line holds the third count ends
         // the header.
-        let mut counts: Vec<f64> = Vec::new();
+        // Plain non-negative integers. Parsed as `f64` and cast, as they once
+        // were, `-1` and `nan` both became 0 and `3.7` became 3 — a file
+        // misdeclaring its own size read as an empty or truncated model.
+        let mut counts: Vec<usize> = Vec::new();
         let mut row = 0usize;
         while counts.len() < 3 {
             let Some((line, words)) = lines.get(row) else {
@@ -70,18 +73,18 @@ impl Importer for OffImporter {
                 if counts.len() == 3 {
                     break;
                 }
-                counts.push(word.parse::<f64>().map_err(|_| {
+                counts.push(word.parse::<usize>().map_err(|_| {
                     IronError::parse(
                         "off",
                         Location::Line(*line),
-                        format!("expected a count, found `{word}`"),
+                        format!("expected a non-negative whole count, found `{word}`"),
                     )
                 })?);
             }
             row += 1;
         }
-        let vertex_count = counts[0] as usize;
-        let face_count = counts[1] as usize;
+        let vertex_count = counts[0];
+        let face_count = counts[1];
         // The edge count (`counts[2]`) is declared and ignored; see the module
         // docs.
 
@@ -276,6 +279,17 @@ mod tests {
     /// large to multiply used to reach `infer_vertex_extras` and overflow it
     /// (found by the fuzz target); the inference is gone, but a claim past the
     /// range of `usize` arithmetic must still be an error rather than a panic.
+    #[test]
+    fn a_count_that_is_not_a_whole_number_is_refused_not_rounded() {
+        // Each of these was once cast from `f64`: `-1` and `nan` to 0 (an
+        // empty model), `3.7` to 3 (a truncated one), with no error.
+        for header in ["-1 1 0", "nan 1 0", "3.7 1 0", "3 -2 0"] {
+            let text = format!("OFF\n{header}\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n");
+            let err = read(&text).expect_err(header);
+            assert!(err.to_string().contains("whole count"), "{header}: {err}");
+        }
+    }
+
     #[test]
     fn header_counts_too_large_to_multiply_do_not_overflow() {
         for header in [
