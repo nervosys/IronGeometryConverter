@@ -315,13 +315,28 @@ impl IgxWriter {
     }
 }
 
+/// Anything an archive can be read from: a file, or bytes already in memory.
+trait Source: Read + Seek {}
+impl<T: Read + Seek> Source for T {}
+
 /// Reads a `.igx` archive, one tile at a time.
-#[derive(Debug)]
 pub struct IgxReader {
-    file: File,
+    source: Box<dyn Source>,
+    /// Total length of the archive, from the file's metadata or the byte count.
+    len: u64,
     path: PathBuf,
     manifest: Manifest,
     payload_start: u64,
+}
+
+impl std::fmt::Debug for IgxReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IgxReader")
+            .field("path", &self.path)
+            .field("len", &self.len)
+            .field("payload_start", &self.payload_start)
+            .finish_non_exhaustive()
+    }
 }
 
 impl IgxReader {
@@ -330,8 +345,30 @@ impl IgxReader {
     /// Reads only the header, whatever the file's size.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let mut file =
-            File::open(&path).map_err(|e| IronError::io("opening archive", &path, e))?;
+        let file = File::open(&path).map_err(|e| IronError::io("opening archive", &path, e))?;
+        let len = file
+            .metadata()
+            .map_err(|e| IronError::io("reading archive size", &path, e))?
+            .len();
+        Self::from_source(Box::new(file), len, path)
+    }
+
+    /// Open an archive held in memory.
+    ///
+    /// The same reader as [`IgxReader::open`], over the same checks, without
+    /// staging the bytes to a file -- which a caller handed a slice (the
+    /// importer registry, the FFI) would otherwise have to do, under a name
+    /// another process could predict.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        let len = bytes.len() as u64;
+        Self::from_source(
+            Box::new(std::io::Cursor::new(bytes)),
+            len,
+            PathBuf::from("<memory>"),
+        )
+    }
+
+    fn from_source(mut file: Box<dyn Source>, len: u64, path: PathBuf) -> Result<Self> {
 
         let mut magic = [0u8; 8];
         file.read_exact(&mut magic)
@@ -370,10 +407,7 @@ impl IgxReader {
         // bytes actually left in the file. It does not need to be tight, only
         // finite and derived from the input rather than from the file's
         // assertion about itself.
-        let available = file
-            .metadata()
-            .map(|m| m.len().saturating_sub(HEADER_LEN))
-            .unwrap_or(0);
+        let available = len.saturating_sub(HEADER_LEN);
         if manifest_len > available {
             return Err(IronError::parse(
                 "igx",
@@ -392,7 +426,8 @@ impl IgxReader {
 
         let payload_start = HEADER_LEN + manifest_len;
         Ok(Self {
-            file,
+            source: file,
+            len,
             path,
             manifest,
             payload_start,
@@ -472,12 +507,35 @@ impl IgxReader {
     }
 
     fn read_buffer(&mut self, reference: &BufferRef) -> Result<Vec<u8>> {
-        self.file
-            .seek(SeekFrom::Start(self.payload_start + reference.offset))
+        // Every number in a reference is the file talking about itself, so none
+        // is trusted. The reference must lie wholly inside the payload: the
+        // sum is checked (an offset of 2^64-5 used to wrap into the manifest and
+        // decode its bytes as indices), and the end must not pass the file's
+        // length -- which is also what bounds the allocation below, where a
+        // length of 2^60 used to abort the process.
+        let outside = || IronError::CorruptChunk {
+            id: reference.id.short(),
+            detail: format!(
+                "buffer at offset {} length {} lies outside the archive \
+                 (payload starts at byte {}, file is {} bytes)",
+                reference.offset, reference.length, self.payload_start, self.len
+            ),
+        };
+        let start = self
+            .payload_start
+            .checked_add(reference.offset)
+            .ok_or_else(outside)?;
+        let end = start.checked_add(reference.length).ok_or_else(outside)?;
+        if end > self.len {
+            return Err(outside());
+        }
+
+        self.source
+            .seek(SeekFrom::Start(start))
             .map_err(|e| IronError::io("seeking in archive", &self.path, e))?;
 
         let mut stored = vec![0u8; reference.length as usize];
-        self.file
+        self.source
             .read_exact(&mut stored)
             .map_err(|e| IronError::io("reading buffer", &self.path, e))?;
 
@@ -490,6 +548,18 @@ impl IgxReader {
                     decoded.len(),
                     reference.decoded_length
                 ),
+            });
+        }
+
+        // The id is the hash of the decoded bytes (see `BufferRef::id`), so that
+        // is what is checked -- on every read, not only in `verify`, which no
+        // caller of `read_tile` goes through. Without this a payload altered
+        // under an untouched manifest loaded as different geometry, silently.
+        let actual = ChunkId::of(&decoded);
+        if actual != reference.id {
+            return Err(IronError::CorruptChunk {
+                id: reference.id.short(),
+                detail: format!("contents hash to {}", actual.short()),
             });
         }
         Ok(decoded)
@@ -576,6 +646,93 @@ mod tests {
         // Six bytes follow the twenty-byte header, and the message should say
         // so rather than only that something was wrong.
         assert!(said.contains('6'), "{said}");
+    }
+
+    /// Write an uncompressed archive, then let `edit` alter its manifest JSON and
+    /// payload before the file is reassembled. For crafting hostile archives.
+    fn crafted(name: &str, edit: impl FnOnce(&mut serde_json::Value, &mut Vec<u8>)) -> PathBuf {
+        let path = temp_path(name);
+        IgxWriter::new(&path, CoordinateFrame::GLTF)
+            .with_options(WriteOptions {
+                compress: false,
+                ..Default::default()
+            })
+            .write(&sample_tiles(), None)
+            .unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let manifest_len = u64::from_le_bytes(bytes[12..20].try_into().unwrap()) as usize;
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&bytes[20..20 + manifest_len]).unwrap();
+        let mut payload = bytes[20 + manifest_len..].to_vec();
+        edit(&mut manifest, &mut payload);
+        let json = serde_json::to_vec(&manifest).unwrap();
+        let mut out = bytes[..12].to_vec();
+        out.extend_from_slice(&(json.len() as u64).to_le_bytes());
+        out.extend_from_slice(&json);
+        out.extend_from_slice(&payload);
+        std::fs::write(&path, out).unwrap();
+        path
+    }
+
+    /// A buffer reference declaring a stored length of 2^60 made `read_buffer`
+    /// call `vec![0u8; 2^60]`, which aborts the process ("memory allocation of
+    /// 1152921504606846976 bytes failed") rather than returning an error. The
+    /// length is now checked against the file before anything is allocated.
+    #[test]
+    fn a_buffer_reference_longer_than_the_file_is_refused_not_allocated() {
+        let path = crafted("ref-len-huge", |m, _| {
+            m["tiles"][0]["indices"]["length"] = (1u64 << 60).into();
+        });
+        let mut reader = IgxReader::open(&path).unwrap();
+        let err = reader.read_tile(0).expect_err("2^60-byte reference accepted");
+        let _ = std::fs::remove_file(&path);
+        assert!(err.to_string().contains("outside the archive"), "{err}");
+    }
+
+    /// `payload_start + reference.offset` was unchecked: an offset of 2^64-5
+    /// wrapped in release (reading manifest bytes as indices) and panicked in
+    /// debug. It is now a checked sum bounded by the file length.
+    #[test]
+    fn a_buffer_offset_that_wraps_is_refused() {
+        let path = crafted("ref-off-wrap", |m, _| {
+            m["tiles"][0]["indices"]["offset"] = (u64::MAX - 4).into();
+            m["tiles"][0]["indices"]["length"] = 6u64.into();
+        });
+        let mut reader = IgxReader::open(&path).unwrap();
+        let err = reader.read_tile(0).expect_err("wrapping offset accepted");
+        let _ = std::fs::remove_file(&path);
+        assert!(err.to_string().contains("outside the archive"), "{err}");
+    }
+
+    /// Buffers are addressed from the start of the payload. A reference cannot
+    /// precede it by construction (offsets are unsigned) but one reaching past
+    /// the end of the file must still be refused with a clear message.
+    #[test]
+    fn a_buffer_reference_past_the_end_of_the_file_is_refused() {
+        let path = crafted("ref-past-end", |m, _| {
+            m["tiles"][0]["indices"]["offset"] = 1_000_000_000u64.into();
+        });
+        let mut reader = IgxReader::open(&path).unwrap();
+        let err = reader.read_tile(0).expect_err("reference past EOF accepted");
+        let _ = std::fs::remove_file(&path);
+        assert!(err.to_string().contains("outside the archive"), "{err}");
+    }
+
+    /// `read_tile` never checked the content hash; only `verify()` did, and
+    /// nothing calls that. A payload byte altered with the manifest left alone
+    /// loaded different geometry silently. Each buffer is now hashed against its
+    /// id (the hash of the *decoded* bytes) on read.
+    #[test]
+    fn a_tampered_buffer_is_refused_on_read_not_only_by_verify() {
+        let path = crafted("tamper-read", |m, payload| {
+            // Rewrite the first index of tile 0 to a different valid vertex.
+            let offset = m["tiles"][0]["indices"]["offset"].as_u64().unwrap() as usize;
+            payload[offset] ^= 0x01;
+        });
+        let mut reader = IgxReader::open(&path).unwrap();
+        let err = reader.read_tile(0).expect_err("tampered buffer loaded");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(err.kind(), "corrupt_chunk", "{err}");
     }
 
     fn sample_tiles() -> TileSet<f64> {

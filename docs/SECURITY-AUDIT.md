@@ -776,6 +776,45 @@ metadata, which fixed a neighbouring defect where a prim with a `customData`
 dictionary took that dictionary for its body and the mesh vanished. A test nests
 5,000 prims on an ordinary test-thread stack and expects the mesh at the bottom.
 
+### 21. IGX buffer references were trusted — fixed
+
+Finding 8 bounded the *manifest* length by the file. The buffer references the
+manifest contains, in the same reader, were still taken at their word. Three
+defects in `IgxReader::read_buffer`, each reached from a structurally valid
+archive:
+
+- **Length.** `vec![0u8; reference.length as usize]` with a length of 2^60.
+  Measured, from a 1 KB archive:
+
+      memory allocation of 1152921504606846976 bytes failed
+
+  An allocation failure is an `abort`, which `catch_unwind` at the C ABI cannot
+  intercept — the same outcome as finding 8, one level deeper. CWE-789.
+- **Offset.** `payload_start + reference.offset` was unchecked. An offset of
+  2^64-5 wrapped in a release build to a position inside the manifest and
+  decoded its JSON as indices: a silent misread, and a panic in debug. CWE-190.
+  (An offset cannot precede the payload — it is unsigned and added to the
+  payload's start — so "overlapping the manifest" is exactly the wrap case.)
+- **Hash.** The id of a buffer is the BLAKE3 of its *decoded* bytes, and was
+  checked only by `verify()`, which no read path calls. A payload byte altered
+  under an unchanged manifest loaded as different geometry with no error.
+  CWE-345. Finding 4 stands: BLAKE3 here is an integrity check, not a seal
+  against an attacker who can also rewrite the manifest.
+
+Every reference is now checked as `payload_start + offset + length`, each sum
+checked, against the file's length before anything is allocated or read, and
+the decoded bytes are hashed against the reference id on every read. Each
+failure is a `corrupt_chunk` error naming the buffer.
+
+Found by the same auditor pass that produced the points and staging fixes in
+this commit. The `.igx` importer also no longer stages its input to
+`irongeom-import-{pid}-{len}.igx` in the shared temp directory — a name that
+two same-size imports in one process share, and that a local user can plant in
+advance. `IgxReader::from_bytes` reads from memory instead.
+
+Four regression tests, one per symptom. Before the fix three fail by assertion
+and the 2^60 case aborts the test binary, which is itself the evidence.
+
 ## Framework summary
 
 | Framework | Status |

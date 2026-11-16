@@ -76,6 +76,36 @@ impl XyzLayout {
     }
 }
 
+/// The text with any leading UTF-8 byte-order mark removed. Editors on Windows
+/// write one, and left in place it glues itself to the first token of the file.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// Lines split on `\r\n`, `\n` and a lone `\r`, empty ones included so that a
+/// line's position in the iterator is its line number.
+///
+/// `str::lines` knows the first two only. Old Mac line endings are a lone `\r`,
+/// and `1 2 3\r4 5 6\r7 8 9\r` came out of it as one line of nine numbers --
+/// read, plausibly, as a single point in the nine-column layout.
+fn split_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = Some(text);
+    std::iter::from_fn(move || {
+        let current = rest?;
+        match current.find(['\r', '\n']) {
+            Some(end) => {
+                let skip = if current[end..].starts_with("\r\n") { 2 } else { 1 };
+                rest = Some(&current[end + skip..]);
+                Some(&current[..end])
+            }
+            None => {
+                rest = None;
+                (!current.is_empty()).then_some(current)
+            }
+        }
+    })
+}
+
 /// Reads XYZ.
 pub struct XyzImporter;
 
@@ -86,12 +116,25 @@ impl Importer for XyzImporter {
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
         let text = String::from_utf8_lossy(bytes);
+        let text = without_bom(&text);
         let mut rows: Vec<(usize, Vec<f64>)> = Vec::new();
+        // A point count on the first line, as many tools write: (line, count).
+        let mut declared: Option<(usize, usize)> = None;
+        let mut first_content = true;
 
-        for (number, line) in text.lines().enumerate() {
+        for (number, line) in split_lines(text).enumerate() {
             let content = line.split(['#', '/']).next().unwrap_or("").trim();
             if content.is_empty() {
                 continue;
+            }
+            // A lone integer cannot be a point (that needs three coordinates),
+            // so on the first line it is the count some exporters put there.
+            let is_first = std::mem::take(&mut first_content);
+            if is_first && content.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(count) = content.parse::<usize>() {
+                    declared = Some((number + 1, count));
+                    continue;
+                }
             }
             let values: std::result::Result<Vec<f64>, _> = content
                 .split(|c: char| c.is_whitespace() || c == ',')
@@ -127,6 +170,18 @@ impl Importer for XyzImporter {
                 Location::Unknown,
                 "the file contains no point rows",
             ));
+        }
+        if let Some((line, count)) = declared {
+            if count != rows.len() {
+                return Err(IronError::parse(
+                    "xyz",
+                    Location::Line(line),
+                    format!(
+                        "the first line declares {count} points, but the file carries {}",
+                        rows.len()
+                    ),
+                ));
+            }
         }
 
         let columns = rows[0].1.len();
@@ -247,14 +302,27 @@ impl Importer for PcdImporter {
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
         let text = String::from_utf8_lossy(bytes);
+        let text = without_bom(&text);
         let mut fields: Vec<String> = Vec::new();
+        let mut counts: Option<Vec<usize>> = None;
         let mut declared_points = 0usize;
         let mut data_line = None;
 
-        for (number, line) in text.lines().enumerate() {
+        for (number, line) in split_lines(text).enumerate() {
             let words: Vec<&str> = line.split_whitespace().collect();
             match words.first().copied() {
                 Some("FIELDS") => fields = words[1..].iter().map(|s| s.to_string()).collect(),
+                Some("COUNT") => {
+                    let parsed: std::result::Result<Vec<usize>, _> =
+                        words[1..].iter().map(|w| w.parse::<usize>()).collect();
+                    counts = Some(parsed.map_err(|_| {
+                        IronError::parse(
+                            "pcd",
+                            Location::Line(number + 1),
+                            "COUNT must be a list of non-negative integers",
+                        )
+                    })?);
+                }
                 Some("POINTS") => {
                     declared_points = words.get(1).and_then(|w| w.parse().ok()).unwrap_or(0)
                 }
@@ -293,6 +361,31 @@ impl Importer for PcdImporter {
             ));
         }
 
+        // COUNT says how many columns each field occupies in a row (default 1).
+        // It was ignored, so `FIELDS x y z` with `COUNT 3 1 1` read the second
+        // and third columns of x as y and z. A field's column is the sum of the
+        // counts before it, not its index in FIELDS.
+        let counts = counts.unwrap_or_else(|| vec![1; fields.len()]);
+        if counts.len() != fields.len() {
+            return Err(IronError::parse(
+                "pcd",
+                Location::Unknown,
+                format!(
+                    "COUNT lists {} entries but FIELDS declares {}",
+                    counts.len(),
+                    fields.len()
+                ),
+            ));
+        }
+        let mut offsets = Vec::with_capacity(counts.len());
+        let mut total_columns = 0usize;
+        for count in &counts {
+            offsets.push(total_columns);
+            total_columns = total_columns.checked_add(*count).ok_or_else(|| {
+                IronError::parse("pcd", Location::Unknown, "COUNT totals overflow")
+            })?;
+        }
+
         let column = |name: &str| fields.iter().position(|f| f == name);
         let (Some(xi), Some(yi), Some(zi)) = (column("x"), column("y"), column("z")) else {
             return Err(IronError::parse(
@@ -301,30 +394,42 @@ impl Importer for PcdImporter {
                 "FIELDS does not include x, y and z",
             ));
         };
+        for (name, index) in [("x", xi), ("y", yi), ("z", zi)] {
+            if counts[index] != 1 {
+                return Err(IronError::parse(
+                    "pcd",
+                    Location::Unknown,
+                    format!(
+                        "field {name} has COUNT {}; a coordinate must have COUNT 1",
+                        counts[index]
+                    ),
+                ));
+            }
+        }
+        let (xi, yi, zi) = (offsets[xi], offsets[yi], offsets[zi]);
 
         // A point needs a line, so the file cannot hold more points than it has
         // lines left, whatever POINTS says.
         let mut positions = Vec::with_capacity(crate::format::reserve_for(
             declared_points,
-            text.lines().count().saturating_sub(data_line),
+            split_lines(text).count().saturating_sub(data_line),
         ));
         let mut intensity = Vec::new();
-        let intensity_column = column("intensity");
+        let intensity_column = column("intensity").map(|i| offsets[i]);
 
         let mut rows = 0usize;
-        for (offset, line) in text.lines().skip(data_line).enumerate() {
+        for (offset, line) in split_lines(text).skip(data_line).enumerate() {
             let values: Vec<&str> = line.split_whitespace().collect();
             if values.is_empty() {
                 continue;
             }
-            if values.len() < fields.len() {
+            if values.len() != total_columns {
                 return Err(IronError::parse(
                     "pcd",
                     Location::Line(data_line + offset + 1),
                     format!(
-                        "this row has {} values but FIELDS declares {}",
-                        values.len(),
-                        fields.len()
+                        "this row has {} columns but FIELDS and COUNT declare {total_columns}",
+                        values.len()
                     ),
                 ));
             }
@@ -453,6 +558,82 @@ mod tests {
 
     fn read_xyz(text: &str) -> Result<Document<f64>> {
         XyzImporter.read(text.as_bytes(), &ImportContext::default())
+    }
+
+    fn read_pcd(text: &str) -> Result<Document<f64>> {
+        PcdImporter.read(text.as_bytes(), &ImportContext::default())
+    }
+
+    fn pcd(fields: &str, count: &str, rows: &str, points: usize) -> String {
+        format!(
+            "VERSION .7\nFIELDS {fields}\nSIZE 4 4 4\nTYPE F F F\nCOUNT {count}\n\
+             WIDTH {points}\nHEIGHT 1\nPOINTS {points}\nDATA ascii\n{rows}"
+        )
+    }
+
+    /// `COUNT` was ignored, so `FIELDS x y z` with `COUNT 3 1 1` and the row
+    /// `1 2 3 4 5` read x=1, y=2, z=3 -- but x is a three-element field, so the
+    /// y and z the file means are in columns 3 and 4. Now refused: x, y and z
+    /// must have count 1.
+    #[test]
+    fn a_pcd_whose_coordinate_field_has_count_above_one_is_refused() {
+        let err = read_pcd(&pcd("x y z", "3 1 1", "1 2 3 4 5\n", 1)).unwrap_err();
+        assert!(err.to_string().contains("COUNT"), "{err}");
+    }
+
+    /// With `COUNT` honoured, a row must carry exactly the declared total of
+    /// columns, neither fewer nor more.
+    #[test]
+    fn a_pcd_row_must_carry_exactly_the_declared_columns() {
+        let ok = read_pcd(&pcd("x y z rgb", "1 1 1 2", "1 2 3 4 5\n", 1)).unwrap();
+        assert_eq!(ok.clouds[0].positions[0], Vec3::new(1.0, 2.0, 3.0));
+        let err = read_pcd(&pcd("x y z rgb", "1 1 1 2", "1 2 3 4 5 6\n", 1)).unwrap_err();
+        assert!(err.to_string().contains("columns"), "{err}");
+        let err = read_pcd(&pcd("x y z", "1 1 1", "1 2 3 4\n", 1)).unwrap_err();
+        assert!(err.to_string().contains("columns"), "{err}");
+    }
+
+    /// A field after a multi-element one must be read from its shifted column,
+    /// not from its index in FIELDS.
+    #[test]
+    fn a_pcd_field_after_a_multi_element_field_is_read_from_the_right_column() {
+        let doc = read_pcd(&pcd("rgb x y z intensity", "2 1 1 1 1", "9 9 1 2 3 7\n", 1)).unwrap();
+        assert_eq!(doc.clouds[0].positions[0], Vec3::new(1.0, 2.0, 3.0));
+        let attr = doc.clouds[0].attributes.get(names::INTENSITY).unwrap();
+        match &attr.data {
+            AttributeData::Scalar(v) => assert_eq!(v[0], 7.0),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `str::lines` does not split on a lone `\r` (old Mac line endings), so
+    /// `1 2 3\r4 5 6\r7 8 9\r` was one line of nine values, read as a single
+    /// point in the nine-column layout. A lone `\r` now ends a line.
+    #[test]
+    fn xyz_with_lone_carriage_return_line_endings_reads_every_point() {
+        let doc = read_xyz("1 2 3\r4 5 6\r7 8 9\r").unwrap();
+        assert_eq!(doc.clouds[0].len(), 3);
+        assert_eq!(doc.clouds[0].positions[2], Vec3::new(7.0, 8.0, 9.0));
+    }
+
+    /// A UTF-8 byte-order mark stayed glued to the first coordinate, so the
+    /// number failed to parse and the first point was dropped as a "header".
+    #[test]
+    fn a_leading_byte_order_mark_does_not_cost_the_first_point() {
+        let doc = read_xyz("\u{feff}1 2 3\n4 5 6\n").unwrap();
+        assert_eq!(doc.clouds[0].len(), 2);
+        let text = pcd("x y z", "1 1 1", "1 2 3\n", 1);
+        let doc = read_pcd(&format!("\u{feff}{text}")).unwrap();
+        assert_eq!(doc.clouds[0].len(), 1);
+    }
+
+    /// Many tools write the point count on the first line. A lone integer
+    /// there was refused ("a point needs at least 3 coordinates").
+    #[test]
+    fn xyz_with_a_leading_point_count_line_is_accepted() {
+        let doc = read_xyz("2\n1 2 3\n4 5 6\n").unwrap();
+        assert_eq!(doc.clouds[0].len(), 2);
+        assert_eq!(doc.clouds[0].positions[0], Vec3::new(1.0, 2.0, 3.0));
     }
 
     #[test]

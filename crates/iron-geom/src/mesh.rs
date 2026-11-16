@@ -71,12 +71,17 @@ impl<S: Scalar> Mesh<S> {
     }
 
     /// A polygon mesh from positions, a flat index buffer and per-face sizes.
+    ///
+    /// Sizes that sum past `u32::MAX` cannot describe a real index buffer. The
+    /// running total saturates, so the final offset no longer equals the index
+    /// count and [`Mesh::validate`] refuses the mesh; callers that want the
+    /// error immediately use [`Mesh::try_from_polygons`].
     pub fn from_polygons(positions: Vec<Vec3<S>>, indices: Vec<u32>, sizes: &[u32]) -> Self {
         let mut offsets = Vec::with_capacity(sizes.len() + 1);
         let mut running = 0u32;
         for size in sizes {
             offsets.push(running);
-            running += size;
+            running = running.saturating_add(*size);
         }
         offsets.push(running);
         Self {
@@ -85,6 +90,21 @@ impl<S: Scalar> Mesh<S> {
             face_offsets: Some(offsets),
             ..Self::new()
         }
+    }
+
+    /// [`Mesh::from_polygons`], reporting a face-size overflow as an error.
+    pub fn try_from_polygons(
+        positions: Vec<Vec3<S>>,
+        indices: Vec<u32>,
+        sizes: &[u32],
+    ) -> Result<Self> {
+        sizes
+            .iter()
+            .try_fold(0u32, |sum, size| sum.checked_add(*size))
+            .ok_or_else(|| {
+                IronError::invalid_geometry("face sizes sum past the largest index offset (u32)")
+            })?;
+        Ok(Self::from_polygons(positions, indices, sizes))
     }
 
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
@@ -674,6 +694,24 @@ fn concat_attribute<S: Scalar>(
 mod tests {
     use super::*;
     use crate::primitives;
+
+    /// `from_polygons` summed file-supplied face sizes with `running += size`
+    /// on a `u32`: sizes of `[u32::MAX, 2]` panicked in a debug build and
+    /// silently wrapped in release, producing offsets that no longer described
+    /// the index buffer. The sum now saturates, so `validate` refuses the mesh
+    /// instead, and `try_from_polygons` reports the overflow directly.
+    #[test]
+    fn face_sizes_that_overflow_u32_are_refused_not_wrapped() {
+        let mesh = Mesh::<f64>::from_polygons(vec![Vec3::splat(0.0); 3], vec![0, 1, 2], &[u32::MAX, 2]);
+        assert!(mesh.validate().is_err(), "an overflowed offset table validated");
+    }
+
+    /// The checked constructor reports the same overflow as an error.
+    #[test]
+    fn try_from_polygons_reports_face_size_overflow() {
+        assert!(Mesh::<f64>::try_from_polygons(vec![], vec![], &[u32::MAX, 2]).is_err());
+        assert!(Mesh::<f64>::try_from_polygons(vec![], vec![], &[3, 4]).is_ok());
+    }
 
     #[test]
     fn a_cube_has_the_area_and_volume_of_a_cube() {

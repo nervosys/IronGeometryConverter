@@ -32,28 +32,21 @@ impl Importer for IgxImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
-        // The reader is built around a file rather than a slice, because its
-        // whole purpose is to avoid holding the payload. Bytes handed in
-        // memory are staged to a temporary file so the same code path serves
-        // both, rather than maintaining a second reader.
-        let staged = std::env::temp_dir().join(format!(
-            "irongeom-import-{}-{}.igx",
-            std::process::id(),
-            bytes.len()
-        ));
-        std::fs::write(&staged, bytes)
-            .map_err(|e| IronError::io("staging archive", &staged, e))?;
-
-        let result = Self::read_path(&staged, context);
-        let _ = std::fs::remove_file(&staged);
-        result
+        // Read straight from memory. This used to stage the bytes to
+        // `irongeom-import-{pid}-{len}.igx` in the shared temp directory, a
+        // name two same-size imports in one process share (each could read the
+        // other's data) and any local user could pre-plant.
+        Self::read_reader(IgxReader::from_bytes(bytes.to_vec())?, context)
     }
 }
 
 impl IgxImporter {
     /// Read an archive from a path, without staging.
     pub fn read_path(path: &std::path::Path, context: &ImportContext) -> Result<Document<f64>> {
-        let mut reader = IgxReader::open(path)?;
+        Self::read_reader(IgxReader::open(path)?, context)
+    }
+
+    fn read_reader(mut reader: IgxReader, context: &ImportContext) -> Result<Document<f64>> {
         let manifest = reader.manifest().clone();
 
         let mut document = Document::new(manifest.frame);
@@ -198,6 +191,67 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("irongeom-igx-{name}-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    /// Bytes were staged to `irongeom-import-{pid}-{len}.igx`, so two
+    /// same-size imports in one process shared a file and could read each
+    /// other's data, and the predictable name could be pre-planted. Reading now
+    /// never touches the filesystem: a file planted at the old name must be
+    /// neither read nor overwritten, and concurrent equal-size archives with
+    /// different content must each come back as themselves.
+    #[test]
+    fn concurrent_same_size_imports_do_not_share_a_staging_file() {
+        let dir = temp_dir("concurrent");
+        let mut archives = Vec::new();
+        for (i, radius) in [1.0, 2.0].into_iter().enumerate() {
+            let mut doc = Document::new(CoordinateFrame::CAD_MM);
+            doc.add_mesh_node(primitives::sphere_mesh::<f64>(radius, 8, 4), None)
+                .unwrap();
+            let path = dir.join(format!("m{i}.igx"));
+            IgxExporter::default().write_path(&doc, &path).unwrap();
+            archives.push(std::fs::read(&path).unwrap());
+        }
+        // Sizes can differ by a few bytes between runs, so plant a file at the
+        // old staging name for each archive rather than assuming they match.
+        let planted: Vec<_> = archives
+            .iter()
+            .map(|a| {
+                let path = std::env::temp_dir().join(format!(
+                    "irongeom-import-{}-{}.igx",
+                    std::process::id(),
+                    a.len()
+                ));
+                std::fs::write(&path, b"planted").unwrap();
+                path
+            })
+            .collect();
+
+        let handles: Vec<_> = archives
+            .into_iter()
+            .map(|bytes| {
+                std::thread::spawn(move || {
+                    let mut seen = Vec::new();
+                    for _ in 0..20 {
+                        let doc = IgxImporter.read(&bytes, &ImportContext::default()).unwrap();
+                        let top = doc.meshes[0]
+                            .positions
+                            .iter()
+                            .map(|p| p.z())
+                            .fold(f64::MIN, f64::max);
+                        seen.push(top);
+                    }
+                    seen
+                })
+            })
+            .collect();
+        let got: Vec<Vec<f64>> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        for path in &planted {
+            let still_planted = std::fs::read(path).unwrap();
+            let _ = std::fs::remove_file(path);
+            assert_eq!(still_planted, b"planted");
+        }
+        assert!(got[0].iter().all(|v| (*v - 1.0).abs() < 1e-9), "{:?}", got[0]);
+        assert!(got[1].iter().all(|v| (*v - 2.0).abs() < 1e-9), "{:?}", got[1]);
     }
 
     #[test]
