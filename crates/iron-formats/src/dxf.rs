@@ -37,6 +37,10 @@ impl Pair {
 }
 
 fn read_pairs(text: &str) -> Result<Vec<Pair>> {
+    // A byte-order mark is not part of the first group code, and a lone `\r`
+    // is a line break to some writers: `str::lines` knows only `\n` and `\r\n`.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut lines = text.lines().enumerate();
     let mut out = Vec::new();
 
@@ -144,16 +148,64 @@ fn insunits_to_length(code: i64) -> LengthUnit {
     match code {
         1 => LengthUnit::Inch,
         2 => LengthUnit::Foot,
+        3 => LengthUnit::Mile,
         4 => LengthUnit::Millimetre,
         5 => LengthUnit::Centimetre,
         6 => LengthUnit::Metre,
         7 => LengthUnit::Kilometre,
-        8 => LengthUnit::Micrometre,
         9 => LengthUnit::Mil,
         10 => LengthUnit::Yard,
+        12 => LengthUnit::Nanometre,
+        13 => LengthUnit::Micrometre,
         // 0 is "unitless", which DXF states explicitly and which is worth
-        // preserving rather than defaulting to millimetres.
+        // preserving rather than defaulting to millimetres. 8 is microinches,
+        // which has no `LengthUnit`; claiming micrometres would be a 25.4x
+        // error, so it stays unitless.
         _ => LengthUnit::Unitless,
+    }
+}
+
+/// A polyface mesh being collected: `POLYLINE` with flag 64, followed by
+/// `VERTEX` records that are either positions or faces naming them.
+#[derive(Default)]
+struct Polyface {
+    vertices: Vec<Vec3<f64>>,
+    /// 1-based vertex numbers, already made positive.
+    faces: Vec<Vec<i64>>,
+}
+
+impl Polyface {
+    fn append_to(
+        self,
+        positions: &mut Vec<Vec3<f64>>,
+        indices: &mut Vec<u32>,
+        sizes: &mut Vec<u32>,
+    ) -> Result<()> {
+        let base = positions.len();
+        for face in &self.faces {
+            if face.len() < 3 {
+                continue;
+            }
+            for number in face {
+                let in_range = usize::try_from(*number)
+                    .ok()
+                    .filter(|n| *n >= 1 && *n <= self.vertices.len());
+                let Some(n) = in_range else {
+                    return Err(IronError::parse(
+                        "dxf",
+                        Location::Unknown,
+                        format!(
+                            "a polyface record names vertex {number}, but the mesh has {}",
+                            self.vertices.len()
+                        ),
+                    ));
+                };
+                indices.push((base + n - 1) as u32);
+            }
+            sizes.push(face.len() as u32);
+        }
+        positions.extend(self.vertices);
+        Ok(())
     }
 }
 
@@ -197,8 +249,35 @@ impl Importer for DxfImporter {
         let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
 
         let found = entities(&pairs);
+        let mut polyface: Option<Polyface> = None;
         for entity in &found {
+            // A polyface ends at the first entity that is not one of its
+            // VERTEX records.
+            if entity.kind != "VERTEX" {
+                if let Some(done) = polyface.take() {
+                    done.append_to(&mut positions, &mut indices, &mut sizes)?;
+                }
+            }
             match entity.kind.as_str() {
+                "POLYLINE" if entity.number(70, 0.0) as i64 & 64 != 0 => {
+                    polyface = Some(Polyface::default());
+                }
+                "VERTEX" if polyface.is_some() => {
+                    let flags = entity.number(70, 0.0) as i64;
+                    let build = polyface.as_mut().expect("checked just above");
+                    if flags & 128 != 0 && flags & 64 == 0 {
+                        // A face record: 1-based vertex numbers, negative for
+                        // an invisible edge, 0 for an unused slot.
+                        let face: Vec<i64> = (71..=74)
+                            .map(|c| entity.number(c, 0.0) as i64)
+                            .filter(|n| *n != 0)
+                            .map(i64::abs)
+                            .collect();
+                        build.faces.push(face);
+                    } else {
+                        build.vertices.push(entity.point(10));
+                    }
+                }
                 "3DFACE" => {
                     let corners = [
                         entity.point(10),
@@ -209,7 +288,10 @@ impl Importer for DxfImporter {
                     // A triangular 3DFACE repeats its third corner as the
                     // fourth. Emitting it as a quad would create a degenerate
                     // face that every downstream operation then has to handle.
-                    let quad = (corners[3] - corners[2]).length() > 1e-12;
+                    // A face with no fourth corner at all (codes 13/23/33
+                    // absent) is a triangle too, not a quad reaching the origin.
+                    let has_fourth = [13, 23, 33].iter().any(|c| entity.get(*c).is_some());
+                    let quad = has_fourth && (corners[3] - corners[2]).length() > 1e-12;
                     let used = if quad { 4 } else { 3 };
                     for corner in corners.iter().take(used) {
                         positions.push(*corner);
@@ -249,6 +331,10 @@ impl Importer for DxfImporter {
                     *skipped.entry(other.to_string()).or_default() += 1;
                 }
             }
+        }
+
+        if let Some(done) = polyface.take() {
+            done.append_to(&mut positions, &mut indices, &mut sizes)?;
         }
 
         if !sizes.is_empty() {
@@ -335,9 +421,11 @@ impl Exporter for DxfExporter {
                 LengthUnit::Centimetre => "5",
                 LengthUnit::Metre => "6",
                 LengthUnit::Kilometre => "7",
-                LengthUnit::Micrometre => "8",
+                LengthUnit::Mile => "3",
                 LengthUnit::Mil => "9",
                 LengthUnit::Yard => "10",
+                LengthUnit::Nanometre => "12",
+                LengthUnit::Micrometre => "13",
                 _ => "0",
             },
         );
@@ -523,5 +611,89 @@ mod tests {
         assert_eq!(back.frame.unit, LengthUnit::Millimetre);
         assert_eq!(back.meshes[0].num_faces(), 12);
         assert!((back.meshes[0].surface_area() - 96.0).abs() < 1e-9);
+    }
+
+    fn insunits_doc(code: i32) -> String {
+        format!(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{code}\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n0\nPOINT\n10\n1\n20\n2\n30\n3\n0\nENDSEC\n0\nEOF\n"
+        )
+    }
+
+    /// `$INSUNITS` 8 is microinches and 13 is microns; 8 was read as
+    /// micrometres, a 25.4x error, and microns were not recognised at all.
+    #[test]
+    fn insunits_8_is_microinches_and_13_is_microns() {
+        assert_ne!(read(&insunits_doc(8)).unwrap().frame.unit, LengthUnit::Micrometre);
+        assert_eq!(read(&insunits_doc(13)).unwrap().frame.unit, LengthUnit::Micrometre);
+        assert_eq!(read(&insunits_doc(3)).unwrap().frame.unit, LengthUnit::Mile);
+        assert_eq!(read(&insunits_doc(12)).unwrap().frame.unit, LengthUnit::Nanometre);
+    }
+
+    /// The exporter wrote micrometres as 8, which every other reader takes as
+    /// microinches.
+    #[test]
+    fn micrometres_are_exported_as_insunits_13() {
+        let mut doc = Document::new(CoordinateFrame::CAD_MM.with_unit(LengthUnit::Micrometre));
+        doc.add_mesh_node(primitives::box_mesh::<f64>(Vec3::splat(4.0)), None)
+            .unwrap();
+        let bytes = DxfExporter.write(&doc, &ExportContext::default()).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("$INSUNITS\n70\n13\n"), "{text}");
+        assert_eq!(read(&text).unwrap().frame.unit, LengthUnit::Micrometre);
+    }
+
+    /// A 3DFACE without codes 13/23/33 got a fourth corner at the origin and
+    /// came out as a quad.
+    #[test]
+    fn a_3dface_with_no_fourth_corner_is_a_triangle() {
+        let text = format!(
+            "0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+            face(&[(5.0, 5.0, 0.0), (6.0, 5.0, 0.0), (5.0, 6.0, 0.0)])
+        );
+        let doc = read(&text).unwrap();
+        assert_eq!(doc.meshes[0].face(0).len(), 3);
+        assert!((doc.meshes[0].surface_area() - 0.5).abs() < 1e-12);
+    }
+
+    /// A polyface POLYLINE (flag 64) imported as loose points, and its face
+    /// records (VERTEX flag 128, codes 71-74) as spurious points at the origin.
+    #[test]
+    fn a_polyface_polyline_becomes_a_mesh() {
+        let vertex = |x: f64, y: f64| format!("0\nVERTEX\n8\n0\n10\n{x}\n20\n{y}\n30\n0\n70\n192\n");
+        let record = |a: i32, b: i32, c: i32, d: i32| {
+            format!("0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n128\n71\n{a}\n72\n{b}\n73\n{c}\n74\n{d}\n")
+        };
+        let text = format!(
+            "0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n8\n0\n66\n1\n70\n64\n71\n4\n72\n2\n{}{}{}{}{}{}0\nSEQEND\n0\nENDSEC\n0\nEOF\n",
+            vertex(0.0, 0.0),
+            vertex(1.0, 0.0),
+            vertex(1.0, 1.0),
+            vertex(0.0, 1.0),
+            record(1, 2, 3, 0),
+            // Negative marks an invisible edge; the face is still there.
+            record(1, -3, 4, 0),
+        );
+        let doc = read(&text).unwrap();
+        assert!(doc.clouds.is_empty(), "face records leaked out as points");
+        assert_eq!(doc.meshes[0].num_faces(), 2);
+        assert!((doc.meshes[0].surface_area() - 1.0).abs() < 1e-12);
+    }
+
+    /// A UTF-8 byte-order mark made the first group code unparseable.
+    #[test]
+    fn a_byte_order_mark_is_ignored() {
+        let text = format!("\u{feff}{}", insunits_doc(4));
+        assert_eq!(read(&text).unwrap().frame.unit, LengthUnit::Millimetre);
+    }
+
+    /// `str::lines` does not split on a lone carriage return, so a classic
+    /// Mac-style file was one giant line.
+    #[test]
+    fn a_lone_carriage_return_is_a_line_break() {
+        let text = insunits_doc(4).replace('\n', "\r");
+        assert_eq!(read(&text).unwrap().frame.unit, LengthUnit::Millimetre);
+        let mixed = insunits_doc(4).replace('\n', "\r\n");
+        assert_eq!(read(&mixed).unwrap().frame.unit, LengthUnit::Millimetre);
     }
 }

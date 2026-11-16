@@ -747,6 +747,35 @@ Five correctness defects came out of the same reading, each with a test:
 Not done: `\X2\`-style control directives in strings are still passed through
 undecoded, and non-ASCII text in strings is read byte-by-byte as Latin-1.
 
+### 20. USDA prim nesting overflowed the stack — fixed
+
+Found on 16 November 2026 by an audit of the USDA and DXF readers, confirmed
+with the `iron` CLI. `prims` recursed once per nested `def`:
+
+```text
+#usda 1.0
+def Xform "a" {
+def Xform "a" {
+... 5,000 times
+```
+
+About 80 KB. Measured on the CLI:
+
+    thread 'main' has overflowed its stack
+
+The same class as finding 16: not a panic, so neither `catch_unwind` nor the
+FFI wrapper can contain it, and a plugin host (Blender, Unreal, FreeCAD) is
+ended with whatever the user had not saved. CWE-674, T1499.004. Each level also
+copied its whole body into a new `String`, so memory grew as
+`O(size * depth)` before the stack gave out.
+
+The scan is now one linear pass over an explicit, heap-allocated stack, and
+prim bodies are byte ranges into the text rather than copies. The same pass
+ignores braces inside strings and comments and skips a prim's `( ... )`
+metadata, which fixed a neighbouring defect where a prim with a `customData`
+dictionary took that dictionary for its body and the mesh vanished. A test nests
+5,000 prims on an ordinary test-thread stack and expects the mesh at the bottom.
+
 ## Framework summary
 
 | Framework | Status |

@@ -21,48 +21,180 @@ use iron_core::{Axis, CoordinateFrame, IronError, LengthUnit, Location, Result, 
 use iron_geom::{Document, GeometryRef, Mesh};
 use std::fmt::Write as _;
 
-/// Pull the bracketed list that follows `key` inside `text`.
-fn array_after<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let at = text.find(key)?;
-    let rest = &text[at + key.len()..];
-    let open = rest.find('[')?;
-    let close = rest[open..].find(']')?;
-    Some(&rest[open + 1..open + close])
+fn is_ident(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b':' || b == b'.'
 }
 
-/// Parse `(1, 2, 3), (4, 5, 6)` into points.
-fn parse_points(body: &str) -> Vec<Vec3<f64>> {
-    let mut out = Vec::new();
-    let mut current = Vec::new();
-    let mut number = String::new();
-
-    let flush = |number: &mut String, current: &mut Vec<f64>| {
-        if !number.is_empty() {
-            if let Ok(v) = number.parse::<f64>() {
-                current.push(v);
-            }
-            number.clear();
+/// The index just past the string literal that opens at `i` (`"`, `'`, or the
+/// triple-quoted forms). An unterminated string runs to the end of the text.
+fn skip_string(b: &[u8], i: usize) -> usize {
+    let q = b[i];
+    let triple = b.len() >= i + 3 && b[i + 1] == q && b[i + 2] == q;
+    let mut j = if triple { i + 3 } else { i + 1 };
+    while j < b.len() {
+        if b[j] == b'\\' {
+            j += 2;
+            continue;
         }
+        if b[j] == q {
+            if !triple {
+                return j + 1;
+            }
+            if b.len() >= j + 3 && b[j + 1] == q && b[j + 2] == q {
+                return j + 3;
+            }
+        }
+        j += 1;
+    }
+    b.len()
+}
+
+/// Replace every `#` comment with spaces, leaving string contents alone.
+///
+/// Same length as the input, so offsets found in the result are valid in the
+/// original. Doing this once means no later search can match text inside a
+/// comment.
+fn blank_comments(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = b.to_vec();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'\'' => i = skip_string(b, i),
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    out[i] = b' ';
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The index just past the `)` matching the `(` at `i`, ignoring parentheses
+/// inside strings.
+fn skip_parens(b: &[u8], i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut j = i;
+    while j < b.len() {
+        match b[j] {
+            b'"' | b'\'' => {
+                j = skip_string(b, j);
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
+/// The value of attribute `key` in `text`, as the bracketed list after its `=`.
+///
+/// `key` must be a whole identifier followed by `=`, so `points.timeSamples`
+/// and `primvars:points` are not mistaken for `points`.
+fn array_after<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let b = text.as_bytes();
+    for (at, _) in text.match_indices(key) {
+        if at > 0 && is_ident(b[at - 1]) {
+            continue;
+        }
+        let mut j = at + key.len();
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if b.get(j) != Some(&b'=') {
+            continue;
+        }
+        j += 1;
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if b.get(j) != Some(&b'[') {
+            continue;
+        }
+        let close = text[j..].find(']')?;
+        return Some(&text[j + 1..j + close]);
+    }
+    None
+}
+
+fn malformed(mesh: &str, field: &str, token: &str) -> IronError {
+    IronError::parse(
+        "usda",
+        Location::Unknown,
+        format!("mesh `{mesh}`: {field} contains `{token}`, which is not part of a valid array"),
+    )
+}
+
+/// Parse `(1, 2, 3), (4, 5, 6)` into points. Anything that is not a number, or
+/// a tuple that is not three numbers, is an error: skipping it would shift
+/// every later point and the mesh would silently come out wrong.
+fn parse_points(body: &str, mesh: &str) -> Result<Vec<Vec3<f64>>> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    let mut current: Vec<f64> = Vec::new();
+    let mut token = String::new();
+
+    let flush = |token: &mut String, current: &mut Vec<f64>| -> Result<()> {
+        if !token.is_empty() {
+            let v = token
+                .parse::<f64>()
+                .map_err(|_| malformed(mesh, "points", token))?;
+            current.push(v);
+            token.clear();
+        }
+        Ok(())
     };
 
     for c in body.chars() {
         match c {
-            '(' => current.clear(),
-            ')' => {
-                flush(&mut number, &mut current);
-                if current.len() >= 3 {
-                    out.push(Vec3::new(current[0], current[1], current[2]));
+            '(' => {
+                if inside {
+                    return Err(malformed(mesh, "points", "(("));
                 }
+                inside = true;
                 current.clear();
             }
-            ',' | ' ' | '\n' | '\r' | '\t' => flush(&mut number, &mut current),
-            _ => number.push(c),
+            ')' => {
+                if !inside {
+                    return Err(malformed(mesh, "points", ")"));
+                }
+                flush(&mut token, &mut current)?;
+                if current.len() != 3 {
+                    return Err(malformed(
+                        mesh,
+                        "points",
+                        &format!("a tuple of {} numbers", current.len()),
+                    ));
+                }
+                out.push(Vec3::new(current[0], current[1], current[2]));
+                inside = false;
+            }
+            ',' | ' ' | '\n' | '\r' | '\t' => {
+                if inside {
+                    flush(&mut token, &mut current)?;
+                }
+            }
+            _ if inside => token.push(c),
+            _ => return Err(malformed(mesh, "points", &c.to_string())),
         }
     }
-    out
+    if inside {
+        return Err(malformed(mesh, "points", "an unclosed tuple"));
+    }
+    Ok(out)
 }
 
-/// Parse a flat comma-separated integer list.
 /// USD writes indices and counts as signed integers, and they are meaningless
 /// when negative.
 ///
@@ -85,74 +217,186 @@ fn non_negative(values: Vec<i64>, field: &str, mesh: &str) -> Result<Vec<u32>> {
         .collect()
 }
 
-fn parse_ints(body: &str) -> Vec<i64> {
+/// Parse a flat comma-separated integer list. An unparseable entry is an
+/// error rather than being dropped, which would shift every later index.
+fn parse_ints(body: &str, field: &str, mesh: &str) -> Result<Vec<i64>> {
     body.split(|c: char| c == ',' || c.is_whitespace())
         .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse::<i64>().ok())
+        .map(|s| s.parse::<i64>().map_err(|_| malformed(mesh, field, s)))
         .collect()
 }
 
-/// Collect every `def` block in a `.usda` document, at any depth.
-///
-/// Recursive, because USD nests: a stage almost always wraps its meshes in an
-/// `Xform` prim, and this exporter does too. Scanning only the top level finds
-/// the `Xform` and nothing inside it — which reads as an empty stage.
-fn prims(text: &str) -> Vec<(String, String, String)> {
-    let mut out = Vec::new();
-    for (kind, name, body) in top_level_prims(text) {
-        out.extend(prims(&body));
-        out.push((kind, name, body));
-    }
-    out
+/// A `def` block: its type, name, and body as a byte range of the text.
+struct Prim {
+    kind: String,
+    name: String,
+    start: usize,
+    end: usize,
 }
 
-/// Split a `.usda` fragment into its outermost `def` blocks, by brace depth.
-fn top_level_prims(text: &str) -> Vec<(String, String, String)> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let mut at = 0usize;
-
-    while let Some(found) = text[at..].find("def ") {
-        let start = at + found + 4;
-        // `def Mesh "name" { ... }` — read the type and the quoted name.
-        let header_end = match text[start..].find('{') {
-            Some(i) => start + i,
-            None => break,
-        };
-        let header = &text[start..header_end];
-        let kind = header.split_whitespace().next().unwrap_or("").to_string();
-        let name = header
-            .split('"')
-            .nth(1)
-            .unwrap_or("prim")
-            .to_string();
-
-        // Match the braces so a nested prim does not end its parent early.
-        let mut depth = 0usize;
-        let mut cursor = header_end;
-        let mut body_end = header_end;
-        while cursor < bytes.len() {
-            match bytes[cursor] {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        body_end = cursor;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            cursor += 1;
-        }
-        if body_end <= header_end {
-            break;
-        }
-
-        out.push((kind, name, text[header_end + 1..body_end].to_string()));
-        at = body_end + 1;
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
     }
-    out
+    i
+}
+
+/// Collect every `def` block in a comment-free `.usda` document, at any depth.
+///
+/// One linear pass with an explicit stack, so nesting depth costs heap rather
+/// than call stack: a recursive reader overflowed on a few thousand nested
+/// prims, which is an abort rather than an error. Bodies are byte ranges, not
+/// copies. Braces and parentheses inside strings are ignored, and a prim's
+/// `( ... )` metadata is skipped so its dictionaries are not taken for the body.
+fn prims(text: &str) -> Result<Vec<Prim>> {
+    let b = text.as_bytes();
+    let mut out: Vec<Prim> = Vec::new();
+    // `Some(index)` for a prim's brace, `None` for any other brace.
+    let mut stack: Vec<Option<usize>> = Vec::new();
+    let unterminated = |what: &str| IronError::parse("usda", Location::Unknown, what.to_string());
+    let mut i = 0;
+
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'\'' => i = skip_string(b, i),
+            b'{' => {
+                stack.push(None);
+                i += 1;
+            }
+            b'}' => {
+                if let Some(Some(index)) = stack.pop() {
+                    out[index].end = i;
+                }
+                i += 1;
+            }
+            b'd' if b[i..].starts_with(b"def")
+                && (i == 0 || !is_ident(b[i - 1]))
+                && b.get(i + 3).is_some_and(u8::is_ascii_whitespace) =>
+            {
+                let mut j = skip_ws(b, i + 3);
+                let kind_start = j;
+                while j < b.len() && is_ident(b[j]) {
+                    j += 1;
+                }
+                let kind = text[kind_start..j].to_string();
+                j = skip_ws(b, j);
+                if b.get(j) != Some(&b'"') {
+                    i += 3;
+                    continue;
+                }
+                let name_end = skip_string(b, j);
+                let name = text[j + 1..name_end.saturating_sub(1).max(j + 1)].to_string();
+                j = skip_ws(b, name_end);
+                if b.get(j) == Some(&b'(') {
+                    j = skip_parens(b, j)
+                        .ok_or_else(|| unterminated("a prim's metadata is never closed"))?;
+                    j = skip_ws(b, j);
+                }
+                if b.get(j) == Some(&b'{') {
+                    stack.push(Some(out.len()));
+                    out.push(Prim {
+                        kind,
+                        name,
+                        start: j + 1,
+                        end: usize::MAX,
+                    });
+                    i = j + 1;
+                } else {
+                    i = j.max(i + 3);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    if let Some(open) = out.iter().find(|p| p.end == usize::MAX) {
+        return Err(unterminated(&format!("prim `{}` is never closed", open.name)));
+    }
+    Ok(out)
+}
+
+/// What the stage metadata block declares.
+struct StageMeta {
+    up_axis: Option<String>,
+    metres_per_unit: Option<f64>,
+}
+
+/// Read `upAxis` and `metersPerUnit` from the `( ... )` that follows the
+/// pragma. `text` has its comments blanked.
+fn stage_metadata(text: &str) -> Result<StageMeta> {
+    let mut meta = StageMeta {
+        up_axis: None,
+        metres_per_unit: None,
+    };
+    let b = text.as_bytes();
+    let open = skip_ws(b, 0);
+    if b.get(open) != Some(&b'(') {
+        return Ok(meta);
+    }
+    let Some(close) = skip_parens(b, open) else {
+        return Err(IronError::parse(
+            "usda",
+            Location::Unknown,
+            "the stage metadata is never closed",
+        ));
+    };
+    let block = &text[open..close];
+    // Blank string contents so a key quoted inside `doc = "..."` cannot match.
+    let bb = block.as_bytes();
+    let mut masked = bb.to_vec();
+    let mut i = 0;
+    while i < bb.len() {
+        if bb[i] == b'"' || bb[i] == b'\'' {
+            let end = skip_string(bb, i);
+            for m in &mut masked[i + 1..end.saturating_sub(1).max(i + 1)] {
+                *m = b' ';
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    let masked = String::from_utf8_lossy(&masked).into_owned();
+
+    let value_of = |key: &str| -> Option<String> {
+        let mb = masked.as_bytes();
+        for (at, _) in masked.match_indices(key) {
+            if at > 0 && is_ident(mb[at - 1]) {
+                continue;
+            }
+            let j = skip_ws(mb, at + key.len());
+            if mb.get(j) != Some(&b'=') {
+                continue;
+            }
+            let j = skip_ws(mb, j + 1);
+            let rest = &block[j..];
+            let value = if rest.starts_with(['"', '\'']) {
+                let end = skip_string(rest.as_bytes(), 0);
+                rest[1..end.saturating_sub(1).max(1)].to_string()
+            } else {
+                rest.split(|c: char| c.is_whitespace() || c == ')')
+                    .next()
+                    .unwrap_or("")
+                    .to_string()
+            };
+            return Some(value);
+        }
+        None
+    };
+
+    meta.up_axis = value_of("upAxis");
+    if let Some(v) = value_of("metersPerUnit") {
+        match v.parse::<f64>() {
+            Ok(m) if m.is_finite() && m > 0.0 => meta.metres_per_unit = Some(m),
+            _ => {
+                return Err(IronError::parse(
+                    "usda",
+                    Location::Unknown,
+                    format!("metersPerUnit `{v}` is not a positive number"),
+                ))
+            }
+        }
+    }
+    Ok(meta)
 }
 
 /// Reads USDA.
@@ -173,23 +417,24 @@ impl Importer for UsdaImporter {
             ));
         }
 
-        // Stage metadata: the part that makes USD self-describing.
-        let up_z = text.contains("upAxis = \"Z\"");
-        let metres_per_unit = text
-            .find("metersPerUnit")
-            .and_then(|at| {
-                text[at..]
-                    .split('=')
-                    .nth(1)?
-                    .split(['\n', ')'])
-                    .next()?
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-            })
-            .unwrap_or(1.0);
+        // Comments are blanked once, so nothing below can match inside one.
+        let text = blank_comments(&text);
 
-        let unit = unit_from_metres(metres_per_unit);
+        // Stage metadata: the part that makes USD self-describing. Only the
+        // `( ... )` block after the pragma is consulted.
+        let after_pragma = text.trim_start().strip_prefix("#usda").unwrap_or(&text);
+        let after_pragma = after_pragma.find('\n').map_or("", |i| &after_pragma[i..]);
+        let meta = stage_metadata(after_pragma)?;
+        let up_z = meta.up_axis.as_deref() == Some("Z");
+        let metres_per_unit = meta.metres_per_unit.unwrap_or(1.0);
+
+        // A `metersPerUnit` that matches no known unit (0.1, say) must not be
+        // read as metres: that is a tenfold error. The coordinates are scaled
+        // into metres instead, and the scaling is recorded.
+        let (unit, scale) = match unit_from_metres(metres_per_unit) {
+            Some(unit) => (unit, 1.0),
+            None => (LengthUnit::Metre, metres_per_unit),
+        };
         // A USD stage declares its own up-axis and unit, which is the point of
         // that metadata; a caller's assumption does not override it.
         let declared = if up_z {
@@ -197,31 +442,38 @@ impl Importer for UsdaImporter {
         } else {
             CoordinateFrame::GLTF.with_unit(unit)
         };
-        let frame = if text.contains("metersPerUnit") || text.contains("upAxis") {
+        let frame = if meta.up_axis.is_some() || meta.metres_per_unit.is_some() {
             declared
         } else {
             context.assume_frame.unwrap_or(declared)
         };
         let mut document = Document::new(frame);
 
-        for (kind, name, body) in prims(&text) {
-            if kind != "Mesh" {
+        for prim in prims(&text)? {
+            if prim.kind != "Mesh" {
                 continue;
             }
-            let Some(points) = array_after(&body, "points") else {
+            let name = prim.name;
+            let body = &text[prim.start..prim.end];
+            let Some(points) = array_after(body, "points") else {
                 continue;
             };
-            let positions = parse_points(points);
+            let mut positions = parse_points(points, &name)?;
             if positions.is_empty() {
                 continue;
             }
+            if scale != 1.0 {
+                for p in &mut positions {
+                    *p = Vec3::new(p.x() * scale, p.y() * scale, p.z() * scale);
+                }
+            }
 
-            let indices: Vec<u32> = match array_after(&body, "faceVertexIndices") {
-                Some(b) => non_negative(parse_ints(b), "faceVertexIndices", &name)?,
+            let indices: Vec<u32> = match array_after(body, "faceVertexIndices") {
+                Some(b) => non_negative(parse_ints(b, "faceVertexIndices", &name)?, "faceVertexIndices", &name)?,
                 None => Vec::new(),
             };
-            let counts: Vec<u32> = match array_after(&body, "faceVertexCounts") {
-                Some(b) => non_negative(parse_ints(b), "faceVertexCounts", &name)?,
+            let counts: Vec<u32> = match array_after(body, "faceVertexCounts") {
+                Some(b) => non_negative(parse_ints(b, "faceVertexCounts", &name)?, "faceVertexCounts", &name)?,
                 None => Vec::new(),
             };
 
@@ -269,6 +521,14 @@ impl Importer for UsdaImporter {
             ));
         }
 
+        if scale != 1.0 {
+            document.record(
+                "import_usda",
+                format!(
+                    "metersPerUnit {metres_per_unit} matches no known unit; coordinates scaled by {scale} into metres"
+                ),
+            );
+        }
         document.record(
             "import_usda",
             format!(
@@ -281,21 +541,18 @@ impl Importer for UsdaImporter {
     }
 }
 
-/// The unit whose metre value matches, or the nearest sensible one.
-fn unit_from_metres(metres: f64) -> LengthUnit {
-    for candidate in [
+/// The known unit whose metre value matches, if any.
+fn unit_from_metres(metres: f64) -> Option<LengthUnit> {
+    [
         LengthUnit::Metre,
         LengthUnit::Centimetre,
         LengthUnit::Millimetre,
         LengthUnit::Kilometre,
         LengthUnit::Inch,
         LengthUnit::Foot,
-    ] {
-        if (candidate.to_metres() - metres).abs() < 1e-9 {
-            return candidate;
-        }
-    }
-    LengthUnit::Metre
+    ]
+    .into_iter()
+    .find(|c| (c.to_metres() - metres).abs() <= 1e-9 * c.to_metres())
 }
 
 /// Writes USDA.
@@ -545,5 +802,111 @@ mod tests {
         assert_eq!(sanitise("bracket v2", 0), "bracket_v2");
         assert_eq!(sanitise("3rd-part", 1), "Mesh_1");
         assert_eq!(sanitise("", 2), "Mesh_2");
+    }
+
+    const MESH_BODY: &str = "point3f[] points = [(0,0,0), (1,0,0), (0,1,0)]\n\
+        int[] faceVertexCounts = [3]\n\
+        int[] faceVertexIndices = [0, 1, 2]\n";
+
+    /// `prims` recursed once per nested `def`, so 5000 nested prims overflowed
+    /// the stack, which aborts the whole host process instead of returning an
+    /// error. This runs on the ordinary test-thread stack.
+    #[test]
+    fn deeply_nested_prims_do_not_overflow_the_stack() {
+        let depth = 5000;
+        let mut text = String::from("#usda 1.0\n(\n)\n");
+        for _ in 0..depth {
+            text.push_str("def Xform \"a\" {\n");
+        }
+        text.push_str(&format!("def Mesh \"deep\" {{\n{MESH_BODY}}}\n"));
+        for _ in 0..depth {
+            text.push_str("}\n");
+        }
+        let doc = read(&text).expect("deep nesting is legal and must read");
+        assert_eq!(doc.meshes[0].name, "deep");
+    }
+
+    /// A prim with `( customData = { ... } )` metadata had that dictionary
+    /// taken for its body, so the mesh vanished ("no Mesh prims").
+    #[test]
+    fn a_prim_with_metadata_keeps_its_real_body() {
+        let text = format!(
+            "#usda 1.0\n(\n)\ndef Mesh \"m\" (\n    customData = {{ string a = \"b}}\" }}\n)\n{{\n{MESH_BODY}}}\n"
+        );
+        let doc = read(&text).unwrap();
+        assert_eq!(doc.meshes[0].num_faces(), 1);
+    }
+
+    /// Braces inside a string or a comment ended a prim early.
+    #[test]
+    fn braces_in_strings_and_comments_do_not_end_a_prim() {
+        let text = format!(
+            "#usda 1.0\n(\n)\ndef Mesh \"m\"\n{{\n# a stray }} in a comment\nstring note = \"}}\"\n{MESH_BODY}}}\n"
+        );
+        assert_eq!(read(&text).unwrap().meshes[0].num_faces(), 1);
+    }
+
+    /// `metersPerUnit = 0.1` matched no known unit and silently became metres,
+    /// so the model came out ten times too large.
+    #[test]
+    fn an_unrecognised_meters_per_unit_scales_the_coordinates() {
+        let text = format!(
+            "#usda 1.0\n(\n    metersPerUnit = 0.1\n)\ndef Mesh \"m\"\n{{\n{MESH_BODY}}}\n"
+        );
+        let doc = read(&text).unwrap();
+        assert_eq!(doc.frame.unit, LengthUnit::Metre);
+        // Half a unit squared, in tenths of a metre.
+        assert!((doc.meshes[0].surface_area() - 0.005).abs() < 1e-12);
+        assert!(doc.provenance.iter().any(|e| e.detail.contains("0.1")));
+    }
+
+    /// `upAxis` was recognised only as the exact text `upAxis = "Z"`.
+    #[test]
+    fn up_axis_tolerates_whitespace() {
+        let text = TRIANGLE.replace("upAxis = \"Z\"", "upAxis=\"Z\"");
+        assert_eq!(read(&text).unwrap().frame.up, Axis::ZPos);
+    }
+
+    /// `contains` searched the whole file, so a comment saying `upAxis = "Z"`
+    /// on a Y-up stage turned it Z-up.
+    #[test]
+    fn up_axis_in_a_comment_or_string_is_ignored() {
+        let text = format!(
+            "#usda 1.0\n(\n    upAxis = \"Y\"\n    doc = \"upAxis = \\\"Z\\\"\"\n)\n# upAxis = \"Z\"\ndef Mesh \"m\"\n{{\n{MESH_BODY}}}\n"
+        );
+        assert_eq!(read(&text).unwrap().frame.up, Axis::YPos);
+    }
+
+    /// Unparseable tokens in `points` were dropped, shifting every later
+    /// point; a malformed array must be refused.
+    #[test]
+    fn a_malformed_points_array_is_an_error() {
+        let text = "#usda 1.0\ndef Mesh \"m\"\n{\n\
+            point3f[] points = [(0,0,0), (1,0,oops), (0,1,0)]\n\
+            int[] faceVertexCounts = [3]\n\
+            int[] faceVertexIndices = [0, 1, 1]\n}\n";
+        assert!(read(text).is_err());
+        let short = text.replace("(1,0,oops)", "(1,0)");
+        assert!(read(&short).is_err());
+    }
+
+    /// Unparseable integers were dropped, shifting every later index.
+    #[test]
+    fn a_malformed_index_array_is_an_error() {
+        let text = format!("#usda 1.0\ndef Mesh \"m\"\n{{\n{MESH_BODY}}}\n")
+            .replace("[0, 1, 2]", "[0, 1, 2, 3x]");
+        assert!(read(&text).is_err());
+    }
+
+    /// `array_after` matched the key anywhere, including in a comment, so a
+    /// commented-out array shadowed the real one.
+    #[test]
+    fn a_commented_out_array_does_not_shadow_the_real_one() {
+        let text = format!(
+            "#usda 1.0\ndef Mesh \"m\"\n{{\n# point3f[] points = [(9,9,9)]\n{MESH_BODY}}}\n"
+        );
+        let doc = read(&text).unwrap();
+        assert_eq!(doc.meshes[0].num_faces(), 1);
+        assert!((doc.meshes[0].surface_area() - 0.5).abs() < 1e-12);
     }
 }
