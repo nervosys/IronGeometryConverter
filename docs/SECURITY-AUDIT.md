@@ -694,6 +694,59 @@ reads, writes back in both containers and reads again, asserting that anything
 the reader accepts the writer can write and that no triangle or point is lost on
 the way.
 
+### 19. STEP: a nesting stack overflow, and a quadratic rebuild — fixed
+
+Found on 16 November 2026 by an audit of the STEP reader with crafted inputs,
+run against the release CLI. Two of the defects found are denial of service; the
+others (below) are correctness.
+
+**Stack overflow.** `parse_list` recursed once per `(`, with no limit.
+
+```
+ISO-10303-21;DATA;#1=X(((((((((( ... 200,000 of them
+```
+
+About 200 KB. Measured: `thread 'main' has overflowed its stack`, and the
+process ends. As in finding 16 this is not a panic, so `catch_unwind` at the C
+ABI does not help, and through a plugin it takes the host down with it. T1499.004,
+CWE-674. Expected: an error. Nesting is now capped at 64 levels, and past that
+the parse fails with the line number. Real AP203/AP214/AP242 data nests lists
+about four deep. The test builds the input in memory and runs on an ordinary test
+thread stack, so a regression aborts the test process rather than passing.
+
+**Quadratic rebuild.** `read_faceted_breps` rebuilt a shell once per
+`FACETED_BREP` naming it. N solids over one shell of M faces cost N x M: a 208 KB
+file produced 9,003,000 faces and took about two minutes. T1499, CWE-407. A
+`FACETED_BREP` has no placement of its own, so several naming the same shell are
+the same solid in the same place; the shell is now built once, the number
+skipped is recorded in the provenance, and work is linear in the input. (The
+alternative, several nodes instancing one mesh, was rejected: every exporter
+flattens the scene, so the N x M faces would simply move to the writer.) What is
+*not* established is that no other N x M path exists in the reader: `read_brep`
+keys everything on entity id and was read for this, not exercised with a
+crafted file.
+
+Five correctness defects came out of the same reading, each with a test:
+
+- Complex instances, `#9=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));`
+  — how exporters normally write units — were not parsed past the first
+  group, so such a file read as unitless. `Entity::parts` now holds every
+  sub-entity, and `length_unit` prefers the unit the
+  `GLOBAL_UNIT_ASSIGNED_CONTEXT` references over the first one in the file.
+- `contains("METRE")` took `SQUARE_METRE` or `CUBIC_METRE` for a length. The name
+  must now be exactly `METRE`, and an unknown prefix is no unit rather than metres.
+- The writer declared `SI_UNIT($,.METRE.)` for every unit but mm, cm and km while
+  writing coordinates unconverted, so inch, foot and micrometre documents were
+  mislabelled by 25.4, 304.8 and 1,000,000. It now writes the document's own
+  unit (an SI prefix, or an AP214 `CONVERSION_BASED_UNIT` against metres) and a
+  context naming it; a unitless document declares none. Every unit round-trips.
+- Names were written as `'{name}'`, so an apostrophe ended the string early and
+  corrupted the file. `'` and `\` are now escaped, and the reader unescapes `\\`.
+- `/* comments */` inside an argument list were not skipped.
+
+Not done: `\X2\`-style control directives in strings are still passed through
+undecoded, and non-ASCII text in strings is read byte-by-byte as Latin-1.
+
 ## Framework summary
 
 | Framework | Status |

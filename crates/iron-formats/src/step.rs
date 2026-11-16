@@ -91,9 +91,25 @@ pub struct Entity {
     pub id: u64,
     pub kind: String,
     pub args: Vec<Arg>,
+    /// For a complex instance, `#9=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(...));`,
+    /// every sub-entity with its own arguments. Empty for a simple instance.
+    /// `kind` and `args` then hold the first of them.
+    pub parts: Vec<(String, Vec<Arg>)>,
 }
 
 impl Entity {
+    /// The arguments of the sub-entity of the given type: the entity itself if
+    /// it is of that type, otherwise the matching part of a complex instance.
+    pub fn part(&self, kind: &str) -> Option<&[Arg]> {
+        if self.kind == kind {
+            return Some(&self.args);
+        }
+        self.parts
+            .iter()
+            .find(|(k, _)| k == kind)
+            .map(|(_, args)| args.as_slice())
+    }
+
     pub fn arg(&self, index: usize) -> Option<&Arg> {
         self.args.get(index)
     }
@@ -162,44 +178,68 @@ impl StepFile {
 
     /// The length unit the file declares.
     ///
-    /// Found by looking for a `SI_UNIT` with a length dimension, or a
-    /// `CONVERSION_BASED_UNIT` naming one of the imperial units. Returns
+    /// The unit named by the file's `GLOBAL_UNIT_ASSIGNED_CONTEXT` is used when
+    /// there is one. Otherwise the file's `CONVERSION_BASED_UNIT` wins (it is
+    /// defined *in terms of* an SI unit, so it is the one meant), then its first
+    /// length `SI_UNIT`. Units may be simple or complex instances. Returns
     /// `Unitless` when the file says nothing, so that no conversion is applied
     /// on a guess.
     pub fn length_unit(&self) -> LengthUnit {
-        for entity in self.entities.values() {
-            if !entity.kind.contains("SI_UNIT") {
+        for context in self.entities.values() {
+            let Some(args) = context.part("GLOBAL_UNIT_ASSIGNED_CONTEXT") else {
                 continue;
-            }
-            // SI_UNIT(prefix, name): the name must be METRE for a length.
-            let is_length = entity
-                .args
+            };
+            let refs = args.first().map(Arg::refs).unwrap_or_default();
+            if let Some(unit) = refs
                 .iter()
-                .any(|a| matches!(a, Arg::Enum(e) if e.contains("METRE")));
-            if !is_length {
-                continue;
-            }
-            let prefix = entity
-                .args
-                .iter()
-                .find_map(|a| match a {
-                    Arg::Enum(e) if e.contains("MILLI") => Some(LengthUnit::Millimetre),
-                    Arg::Enum(e) if e.contains("CENTI") => Some(LengthUnit::Centimetre),
-                    Arg::Enum(e) if e.contains("MICRO") => Some(LengthUnit::Micrometre),
-                    Arg::Enum(e) if e.contains("KILO") => Some(LengthUnit::Kilometre),
-                    _ => None,
-                })
-                .unwrap_or(LengthUnit::Metre);
-            return prefix;
-        }
-
-        for entity in self.of_kind("CONVERSION_BASED_UNIT") {
-            let name = entity.name().to_ascii_lowercase();
-            if let Some(unit) = LengthUnit::from_name(&name) {
+                .filter_map(|r| self.get(*r))
+                .find_map(Self::as_length_unit)
+            {
                 return unit;
             }
         }
-        LengthUnit::Unitless
+
+        let declared = |conversion_based: bool| {
+            self.entities.values().find_map(|e| {
+                let based = e.part("CONVERSION_BASED_UNIT").is_some();
+                if based == conversion_based {
+                    Self::as_length_unit(e)
+                } else {
+                    None
+                }
+            })
+        };
+        declared(true)
+            .or_else(|| declared(false))
+            .unwrap_or(LengthUnit::Unitless)
+    }
+
+    /// The length unit an entity is, if it is one.
+    fn as_length_unit(entity: &Entity) -> Option<LengthUnit> {
+        if let Some(args) = entity.part("CONVERSION_BASED_UNIT") {
+            let name = args.first().and_then(Arg::as_text)?;
+            return LengthUnit::from_name(name).filter(|u| u.is_known());
+        }
+        if let Some(args) = entity.part("SI_UNIT") {
+            // SI_UNIT(prefix, name): the name must be exactly METRE;
+            // SQUARE_METRE and CUBIC_METRE are an area and a volume.
+            match args.get(1) {
+                Some(Arg::Enum(name)) if name.eq_ignore_ascii_case("METRE") => {}
+                _ => return None,
+            }
+            return match args.first() {
+                Some(Arg::Enum(p)) => match p.to_ascii_uppercase().as_str() {
+                    "KILO" => Some(LengthUnit::Kilometre),
+                    "CENTI" => Some(LengthUnit::Centimetre),
+                    "MILLI" => Some(LengthUnit::Millimetre),
+                    "MICRO" => Some(LengthUnit::Micrometre),
+                    "NANO" => Some(LengthUnit::Nanometre),
+                    _ => None,
+                },
+                _ => Some(LengthUnit::Metre),
+            };
+        }
+        None
     }
 }
 
@@ -220,20 +260,7 @@ pub fn parse(text: &str) -> Result<StepFile> {
     let mut in_header = false;
 
     while at < bytes.len() {
-        // Skip whitespace and `/* ... */` comments.
-        while at < bytes.len() {
-            if bytes[at].is_ascii_whitespace() {
-                at += 1;
-            } else if bytes[at] == b'/' && at + 1 < bytes.len() && bytes[at + 1] == b'*' {
-                at += 2;
-                while at + 1 < bytes.len() && !(bytes[at] == b'*' && bytes[at + 1] == b'/') {
-                    at += 1;
-                }
-                at = (at + 2).min(bytes.len());
-            } else {
-                break;
-            }
-        }
+        at = skip_trivia(bytes, at);
         if at >= bytes.len() {
             break;
         }
@@ -273,14 +300,22 @@ pub fn parse(text: &str) -> Result<StepFile> {
             while at < bytes.len() && (bytes[at].is_ascii_whitespace() || bytes[at] == b'=') {
                 at += 1;
             }
-            let (kind, args, next) = parse_instance(text, at)?;
+            let (kind, args, parts, next) = parse_instance(text, at)?;
             at = next;
-            entities.insert(id, Entity { id, kind, args });
+            entities.insert(
+                id,
+                Entity {
+                    id,
+                    kind,
+                    args,
+                    parts,
+                },
+            );
             continue;
         }
 
         if in_header && bytes[at].is_ascii_alphabetic() {
-            let (kind, args, next) = parse_instance(text, at)?;
+            let (kind, args, _, next) = parse_instance(text, at)?;
             at = next;
             if let Some(first) = args.first().and_then(Arg::as_text) {
                 header.insert(kind, first.to_string());
@@ -298,8 +333,13 @@ pub fn parse(text: &str) -> Result<StepFile> {
     Ok(StepFile { entities, header })
 }
 
+/// A parsed instance: kind, arguments, the sub-entities of a complex instance
+/// `(A()B(*)C(...))` (which is how exporters write units; `kind` and the
+/// arguments are then those of the first), and the position after the `;`.
+type Instance = (String, Vec<Arg>, Vec<(String, Vec<Arg>)>, usize);
+
 /// Parse `TYPE(args)` starting at `at`, returning the position after the `;`.
-fn parse_instance(text: &str, at: usize) -> Result<(String, Vec<Arg>, usize)> {
+fn parse_instance(text: &str, at: usize) -> Result<Instance> {
     let bytes = text.as_bytes();
     let mut cursor = at;
     let start = cursor;
@@ -308,39 +348,99 @@ fn parse_instance(text: &str, at: usize) -> Result<(String, Vec<Arg>, usize)> {
     {
         cursor += 1;
     }
-    let kind = text[start..cursor].to_ascii_uppercase();
+    let mut kind = text[start..cursor].to_ascii_uppercase();
+    cursor = skip_trivia(bytes, cursor);
 
-    while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+    let mut args = Vec::new();
+    let mut parts = Vec::new();
+    if kind.is_empty() && cursor < bytes.len() && bytes[cursor] == b'(' {
+        // A complex instance: groups of `NAME(args)` inside one outer pair.
         cursor += 1;
+        loop {
+            cursor = skip_trivia(bytes, cursor);
+            let name_start = cursor;
+            while cursor < bytes.len()
+                && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
+            {
+                cursor += 1;
+            }
+            if cursor == name_start {
+                break;
+            }
+            let name = text[name_start..cursor].to_ascii_uppercase();
+            cursor = skip_trivia(bytes, cursor);
+            let part_args = if cursor < bytes.len() && bytes[cursor] == b'(' {
+                let (list, next) = parse_list(text, cursor, 1)?;
+                cursor = next;
+                list
+            } else {
+                Vec::new()
+            };
+            parts.push((name, part_args));
+        }
+        if let Some((first, first_args)) = parts.first() {
+            kind = first.clone();
+            args = first_args.clone();
+        }
+    } else if cursor < bytes.len() && bytes[cursor] == b'(' {
+        let (list, next) = parse_list(text, cursor, 1)?;
+        cursor = next;
+        args = list;
     }
 
-    let args = if cursor < bytes.len() && bytes[cursor] == b'(' {
-        let (list, next) = parse_list(text, cursor)?;
-        cursor = next;
-        list
-    } else {
-        Vec::new()
-    };
-
-    // A complex instance is several parenthesised groups in a row; the
-    // remainder is skipped to the statement terminator.
+    // Whatever remains is skipped to the statement terminator.
     while cursor < bytes.len() && bytes[cursor] != b';' {
         cursor += 1;
     }
-    Ok((kind, args, (cursor + 1).min(bytes.len())))
+    Ok((kind, args, parts, (cursor + 1).min(bytes.len())))
+}
+
+/// The deepest nesting of parentheses accepted. Real AP203/AP214/AP242 data
+/// nests lists about four deep (a list of lists of references); this is
+/// generous, and exists because the parser recurses and a stack overflow
+/// cannot be caught.
+const MAX_LIST_DEPTH: usize = 64;
+
+/// Skip whitespace and `/* ... */` comments.
+fn skip_trivia(bytes: &[u8], mut at: usize) -> usize {
+    while at < bytes.len() {
+        if bytes[at].is_ascii_whitespace() {
+            at += 1;
+        } else if bytes[at] == b'/' && at + 1 < bytes.len() && bytes[at + 1] == b'*' {
+            at += 2;
+            while at + 1 < bytes.len() && !(bytes[at] == b'*' && bytes[at + 1] == b'/') {
+                at += 1;
+            }
+            at = (at + 2).min(bytes.len());
+        } else {
+            break;
+        }
+    }
+    at
 }
 
 /// Parse a parenthesised argument list starting at the `(`.
-fn parse_list(text: &str, at: usize) -> Result<(Vec<Arg>, usize)> {
+fn parse_list(text: &str, at: usize, depth: usize) -> Result<(Vec<Arg>, usize)> {
     let bytes = text.as_bytes();
+    if depth > MAX_LIST_DEPTH {
+        let line = 1 + bytes[..at].iter().filter(|b| **b == b'\n').count();
+        return Err(IronError::parse(
+            "step",
+            Location::Line(line),
+            format!("argument lists nest deeper than {MAX_LIST_DEPTH} levels"),
+        ));
+    }
     let mut cursor = at + 1;
     let mut out = Vec::new();
 
     loop {
-        while cursor < bytes.len()
-            && (bytes[cursor].is_ascii_whitespace() || bytes[cursor] == b',')
-        {
-            cursor += 1;
+        loop {
+            cursor = skip_trivia(bytes, cursor);
+            if cursor < bytes.len() && bytes[cursor] == b',' {
+                cursor += 1;
+            } else {
+                break;
+            }
         }
         if cursor >= bytes.len() {
             return Err(IronError::parse(
@@ -355,7 +455,7 @@ fn parse_list(text: &str, at: usize) -> Result<(Vec<Arg>, usize)> {
 
         match bytes[cursor] {
             b'(' => {
-                let (nested, next) = parse_list(text, cursor)?;
+                let (nested, next) = parse_list(text, cursor, depth + 1)?;
                 out.push(Arg::List(nested));
                 cursor = next;
             }
@@ -380,6 +480,12 @@ fn parse_list(text: &str, at: usize) -> Result<(Vec<Arg>, usize)> {
                         }
                         cursor += 1;
                         break;
+                    }
+                    // `\\` is an escaped backslash (ISO 10303-21 §6.4.3).
+                    if bytes[cursor] == b'\\' && bytes.get(cursor + 1) == Some(&b'\\') {
+                        value.push('\\');
+                        cursor += 2;
+                        continue;
                     }
                     value.push(bytes[cursor] as char);
                     cursor += 1;
@@ -406,7 +512,8 @@ fn parse_list(text: &str, at: usize) -> Result<(Vec<Arg>, usize)> {
             _ => {
                 let start = cursor;
                 while cursor < bytes.len()
-                    && !matches!(bytes[cursor], b',' | b')' )
+                    && !matches!(bytes[cursor], b',' | b')')
+                    && !(bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'*'))
                 {
                     cursor += 1;
                 }
@@ -419,6 +526,12 @@ fn parse_list(text: &str, at: usize) -> Result<(Vec<Arg>, usize)> {
             }
         }
     }
+}
+
+/// Escape a string for a Part 21 string literal: `'` is doubled, and so is `\`,
+/// which would otherwise begin a control directive such as `\X\`.
+fn escape_text(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\'', "''")
 }
 
 /// Reads STEP.
@@ -453,11 +566,20 @@ impl Importer for StepImporter {
         // A faceted b-rep is a solid whose faces are planar polygons, so it can
         // be turned into a mesh exactly. Many CAD exporters offer it precisely
         // for consumers that cannot evaluate surfaces.
-        let faceted = read_faceted_breps(&file);
+        let (faceted, duplicates) = read_faceted_breps(&file);
         for mut mesh in faceted {
             mesh.name = context.object_name();
             mesh.validate()?;
             document.add_mesh_node(mesh, None)?;
+        }
+        if duplicates > 0 {
+            document.record(
+                "import_step",
+                format!(
+                    "{duplicates} FACETED_BREP entities named a shell already read; \
+                     they are the same solid in the same place and were not rebuilt"
+                ),
+            );
         }
 
         let brep = read_brep(&file, context.object_name());
@@ -490,12 +612,23 @@ impl Importer for StepImporter {
 }
 
 /// Build meshes from `FACETED_BREP` entities, whose faces are planar polygons.
-fn read_faceted_breps(file: &StepFile) -> Vec<Mesh<f64>> {
+///
+/// A `FACETED_BREP` has no placement of its own, so several naming the same
+/// shell are the same solid in the same place; the shell is built once. Without
+/// that, N solids over a shell of M faces cost N x M, which a file of N + M
+/// lines can make enormous. The second value is how many were not rebuilt.
+fn read_faceted_breps(file: &StepFile) -> (Vec<Mesh<f64>>, usize) {
     let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut duplicates = 0usize;
     for solid in file.of_kind("FACETED_BREP") {
         let Some(shell_id) = solid.arg(1).and_then(Arg::as_ref) else {
             continue;
         };
+        if !seen.insert(shell_id) {
+            duplicates += 1;
+            continue;
+        }
         let Some(shell) = file.get(shell_id) else {
             continue;
         };
@@ -544,7 +677,7 @@ fn read_faceted_breps(file: &StepFile) -> Vec<Mesh<f64>> {
             Mesh::from_polygons(positions, indices, &sizes)
         });
     }
-    out
+    (out, duplicates)
 }
 
 /// Build the B-rep topology, preserving analytic surfaces.
@@ -827,7 +960,7 @@ impl Exporter for StepExporter {
             ));
         }
 
-        let name = context.object_name();
+        let name = escape_text(&context.object_name());
         let mut out = String::new();
         let _ = writeln!(out, "ISO-10303-21;");
         let _ = writeln!(out, "HEADER;");
@@ -905,18 +1038,61 @@ impl Exporter for StepExporter {
 
         // The unit declaration, which is the part a receiving CAD system needs
         // most and which many exporters get wrong.
-        let unit_id = next();
-        let prefix = match document.frame.unit {
-            LengthUnit::Millimetre => "(.MILLI.)",
-            LengthUnit::Centimetre => "(.CENTI.)",
-            LengthUnit::Kilometre => "(.KILO.)",
-            _ => "($)",
-        };
-        let _ = writeln!(
-            out,
-            "#{unit_id} = SI_UNIT{},.METRE.);",
-            prefix.trim_end_matches(')')
-        );
+        //
+        // The coordinates are written as they are, so the unit declared must be
+        // the document's own: an SI prefix where one exists, and otherwise a
+        // CONVERSION_BASED_UNIT defined against metres, as AP214 does for inches.
+        // A unitless document declares nothing, and reads back as unitless.
+        let unit = document.frame.unit;
+        if unit.is_known() {
+            let si = |prefix: &str| format!("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT({prefix},.METRE.) )");
+            let length_id = next();
+            let si_prefix = match unit {
+                LengthUnit::Kilometre => Some(".KILO."),
+                LengthUnit::Metre => Some("$"),
+                LengthUnit::Centimetre => Some(".CENTI."),
+                LengthUnit::Millimetre => Some(".MILLI."),
+                LengthUnit::Micrometre => Some(".MICRO."),
+                LengthUnit::Nanometre => Some(".NANO."),
+                _ => None,
+            };
+            if let Some(prefix) = si_prefix {
+                let _ = writeln!(out, "#{length_id} = {};", si(prefix));
+            } else {
+                let name = match unit {
+                    LengthUnit::Inch => "INCH",
+                    LengthUnit::Foot => "FOOT",
+                    LengthUnit::Yard => "YARD",
+                    LengthUnit::Mile => "MILE",
+                    _ => "MIL",
+                };
+                let measure_id = next();
+                let exponents_id = next();
+                let metre_id = next();
+                let _ = writeln!(
+                    out,
+                    "#{length_id} = ( CONVERSION_BASED_UNIT('{name}',#{measure_id}) \
+                     LENGTH_UNIT() NAMED_UNIT(#{exponents_id}) );"
+                );
+                let _ = writeln!(
+                    out,
+                    "#{measure_id} = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({:E}),#{metre_id});",
+                    unit.to_metres()
+                );
+                let _ = writeln!(
+                    out,
+                    "#{exponents_id} = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);"
+                );
+                let _ = writeln!(out, "#{metre_id} = {};", si("$"));
+            }
+            let context_id = next();
+            let _ = writeln!(
+                out,
+                "#{context_id} = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) \
+                 GLOBAL_UNIT_ASSIGNED_CONTEXT((#{length_id})) \
+                 REPRESENTATION_CONTEXT('','3D') );"
+            );
+        }
 
         let _ = writeln!(out, "ENDSEC;");
         let _ = writeln!(out, "END-ISO-10303-21;");
@@ -1105,5 +1281,158 @@ mod tests {
             .write(&doc, &ExportContext::default())
             .unwrap_err();
         assert!(err.to_string().contains("no mesh geometry"), "{err}");
+    }
+
+    /// Wrap entity lines in a minimal Part 21 file.
+    fn wrap(data: &str) -> String {
+        format!("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n")
+    }
+
+    /// `#1=X(` followed by 200,000 `(` overflowed the stack — an abort, not a
+    /// panic — because `parse_list` recursed once per parenthesis. Runs on a
+    /// default test-thread stack, so a regression kills the test process.
+    #[test]
+    fn deeply_nested_lists_are_an_error_not_a_stack_overflow() {
+        let text = wrap(&format!("#1=X({}", "(".repeat(200_000)));
+        let err = parse(&text).unwrap_err();
+        assert!(err.to_string().contains("nest"), "{err}");
+
+        // Realistic nesting is untouched.
+        let ok = wrap(&format!("#1=X({}1.0{});", "(".repeat(10), ")".repeat(10)));
+        assert!(parse(&ok).is_ok());
+    }
+
+    /// N FACETED_BREPs naming one shell of M faces rebuilt N x M faces (a
+    /// 208 KB file made 9,003,000 faces). Identical solids now share one mesh.
+    #[test]
+    fn faceted_breps_sharing_a_shell_build_it_once() {
+        let (n, m) = (300usize, 300usize);
+        let mut data = String::from(
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #3=CARTESIAN_POINT('',(0.,1.,0.));\n#4=POLY_LOOP('',(#1,#2,#3));\n\
+             #5=FACE_OUTER_BOUND('',#4,.T.);\n",
+        );
+        let faces: Vec<String> = (0..m).map(|k| format!("#{}", 100 + k)).collect();
+        for k in 0..m {
+            data.push_str(&format!("#{}=FACE_SURFACE('',(#5),$,.T.);\n", 100 + k));
+        }
+        data.push_str(&format!("#1000=CLOSED_SHELL('',({}));\n", faces.join(",")));
+        for k in 0..n {
+            data.push_str(&format!("#{}=FACETED_BREP('',#1000);\n", 2000 + k));
+        }
+        let doc = StepImporter
+            .read(wrap(&data).as_bytes(), &ImportContext::default())
+            .unwrap();
+        let total: usize = doc.meshes.iter().map(|m| m.num_faces()).sum();
+        assert_eq!(total, m, "work must be bounded by the input, not N x M");
+        assert_eq!(doc.meshes.len(), 1);
+    }
+
+    /// `#9=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));` — how
+    /// exporters really write units — was not seen, so the file read as unitless.
+    #[test]
+    fn a_complex_instance_unit_is_found() {
+        let file = parse(&wrap(
+            "#9=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));",
+        ))
+        .unwrap();
+        assert_eq!(file.length_unit(), LengthUnit::Millimetre);
+    }
+
+    /// The first SI_UNIT in the file was taken, even when the file's
+    /// GLOBAL_UNIT_ASSIGNED_CONTEXT names another as its length unit.
+    #[test]
+    fn the_unit_is_the_one_the_context_references() {
+        let file = parse(&wrap(
+            "#1=(NAMED_UNIT(*)SI_UNIT(.CENTI.,.METRE.)LENGTH_UNIT());\n\
+             #2=(NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.)LENGTH_UNIT());\n\
+             #3=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n\
+             #4=(GEOMETRIC_REPRESENTATION_CONTEXT(3)\n\
+             GLOBAL_UNIT_ASSIGNED_CONTEXT((#2,#3))REPRESENTATION_CONTEXT('a','3D'));",
+        ))
+        .unwrap();
+        assert_eq!(file.length_unit(), LengthUnit::Millimetre);
+    }
+
+    /// `contains("METRE")` took SQUARE_METRE for the length unit.
+    #[test]
+    fn an_area_unit_is_not_a_length_unit() {
+        let file = parse(&wrap(
+            "#1=SI_UNIT($,.SQUARE_METRE.);\n\
+             #2=SI_UNIT(.MILLI.,.METRE.);",
+        ))
+        .unwrap();
+        assert_eq!(file.length_unit(), LengthUnit::Millimetre);
+
+        let only_area = parse(&wrap("#1=SI_UNIT($,.SQUARE_METRE.);")).unwrap();
+        assert_eq!(only_area.length_unit(), LengthUnit::Unitless);
+    }
+
+    /// The exporter wrote `SI_UNIT($,.METRE.)` for inch, foot and micrometre
+    /// documents without converting coordinates, mislabelling them as metres.
+    #[test]
+    fn every_unit_the_exporter_writes_reads_back_the_same() {
+        for unit in [
+            LengthUnit::Kilometre,
+            LengthUnit::Metre,
+            LengthUnit::Centimetre,
+            LengthUnit::Millimetre,
+            LengthUnit::Micrometre,
+            LengthUnit::Nanometre,
+            LengthUnit::Inch,
+            LengthUnit::Foot,
+            LengthUnit::Yard,
+            LengthUnit::Mile,
+            LengthUnit::Mil,
+        ] {
+            let mut doc = Document::new(CoordinateFrame::CAD_MM.with_unit(unit));
+            doc.add_mesh_node(
+                iron_geom::primitives::box_mesh::<f64>(Vec3::splat(10.0)),
+                None,
+            )
+            .unwrap();
+            let bytes = StepExporter.write(&doc, &ExportContext::default()).unwrap();
+            let back = StepImporter
+                .read(&bytes, &ImportContext::default())
+                .unwrap();
+            assert_eq!(back.frame.unit, unit, "{unit:?}");
+            assert!((back.meshes[0].surface_area() - 600.0).abs() < 1e-6);
+        }
+    }
+
+    /// A name containing `'` was written unescaped, ending the string early and
+    /// corrupting the file; a backslash must be doubled as well.
+    #[test]
+    fn names_with_quotes_and_backslashes_survive_a_round_trip() {
+        let mut doc = Document::new(CoordinateFrame::CAD_MM);
+        doc.add_mesh_node(
+            iron_geom::primitives::box_mesh::<f64>(Vec3::splat(1.0)),
+            None,
+        )
+        .unwrap();
+        let context = ExportContext {
+            name: Some("O'Brien\\bracket".to_string()),
+            ..ExportContext::default()
+        };
+        let bytes = StepExporter.write(&doc, &context).unwrap();
+        let file = parse(&String::from_utf8(bytes).unwrap()).unwrap();
+        assert_eq!(
+            file.header.get("FILE_NAME").map(String::as_str),
+            Some("O'Brien\\bracket")
+        );
+        let brep = file.of_kind("FACETED_BREP").next().unwrap();
+        assert_eq!(brep.name(), "O'Brien\\bracket");
+        assert!(file.length_unit().is_known(), "the rest of the file still parses");
+    }
+
+    /// `/* comments */` inside an argument list broke the list; only comments
+    /// between statements were skipped.
+    #[test]
+    fn comments_inside_argument_lists_are_skipped() {
+        let file = parse(&wrap(
+            "#1=CARTESIAN_POINT(/* name */'',(0.,/* y, with comma) */1.,2.)/* tail */);",
+        ))
+        .unwrap();
+        assert_eq!(file.point(1), Some(Vec3::new(0.0, 1.0, 2.0)));
     }
 }
