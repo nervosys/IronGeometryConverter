@@ -143,16 +143,20 @@ fn reject_duplicate(element: &Element, name: &str, line: usize) -> Result<()> {
 }
 
 fn parse_header(bytes: &[u8]) -> Result<Header> {
-    let text = String::from_utf8_lossy(bytes);
     let mut encoding = None;
     let mut elements: Vec<Element> = Vec::new();
     let mut consumed = 0usize;
     let mut found_end = false;
 
-    for (number, line) in text.lines().enumerate() {
-        // `+ 1` for the newline. PLY headers are defined to be ASCII lines, so
-        // byte length and character length agree.
-        consumed += line.len() + 1;
+    // Split the raw bytes and count them as they are, then decode each line.
+    // Counting decoded text instead put the body in the wrong place twice
+    // over: `str::lines` strips a `\r\n` but only `\n` was added back, so a
+    // CRLF header started the body one byte early per line; and a lossily
+    // decoded non-UTF-8 byte (a Latin-1 comment) grows to a three-byte
+    // replacement character, which moved where a binary body begins.
+    for (number, raw) in bytes.split(|&b| b == b'\n').enumerate() {
+        consumed += raw.len() + 1;
+        let line = String::from_utf8_lossy(raw);
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.is_empty() {
             continue;
@@ -261,7 +265,9 @@ fn parse_header(bytes: &[u8]) -> Result<Header> {
     Ok(Header {
         encoding,
         elements,
-        data_start: consumed,
+        // A file ending at `end_header` with no newline counted one byte more
+        // than it has.
+        data_start: consumed.min(bytes.len()),
     })
 }
 
@@ -964,6 +970,68 @@ mod tests {
         let text = "ply\nformat ascii 1.0\nelement camera 1\nproperty float fov\nend_header\n60\n";
         let err = read(text.as_bytes()).unwrap_err();
         assert!(err.to_string().contains("no geometry"), "{err}");
+    }
+
+    /// Splits a written binary PLY into its header and its body, so a test can
+    /// alter the header's bytes and leave the body exactly as written.
+    fn binary_box() -> (Vec<u8>, Vec<u8>, Vec<Vec3<f64>>) {
+        let mut doc = Document::new(CoordinateFrame::GLTF);
+        doc.add_mesh_node(primitives::box_mesh::<f64>(Vec3::splat(2.0)), None)
+            .unwrap();
+        let positions = doc.meshes[0].positions.clone();
+        let bytes = PlyExporter::binary()
+            .write(&doc, &ExportContext::default())
+            .unwrap();
+        let marker = b"end_header\n";
+        let end = bytes
+            .windows(marker.len())
+            .position(|w| w == marker)
+            .expect("the writer emitted no end_header")
+            + marker.len();
+        (bytes[..end].to_vec(), bytes[end..].to_vec(), positions)
+    }
+
+    /// Windows tools write CRLF. The header used to be measured on text with
+    /// the `\r` already stripped, so the body began one byte early for every
+    /// header line and the first "values" were the tail of `end_header`.
+    #[test]
+    fn an_ascii_file_with_crlf_line_endings_reads() {
+        let text = "ply\r\nformat ascii 1.0\r\nelement vertex 3\r\n\
+                    property float x\r\nproperty float y\r\nproperty float z\r\n\
+                    element face 1\r\nproperty list uchar int vertex_indices\r\n\
+                    end_header\r\n0 0 0\r\n1 0 0\r\n0 1 0\r\n3 0 1 2\r\n";
+        let doc = read(text.as_bytes()).expect("a CRLF ASCII PLY was refused");
+        assert_eq!(doc.meshes[0].num_faces(), 1);
+        assert_eq!(doc.meshes[0].positions[1], Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    /// Worse than a refusal for binary: an offset that is merely wrong reads
+    /// as plausible numbers. Bit-exact positions are the only proof it is right.
+    #[test]
+    fn a_binary_file_with_a_crlf_header_reads_exactly() {
+        let (header, body, positions) = binary_box();
+        let mut bytes = Vec::new();
+        for &b in &header {
+            if b == b'\n' {
+                bytes.push(b'\r');
+            }
+            bytes.push(b);
+        }
+        bytes.extend_from_slice(&body);
+        let back = read(&bytes).expect("a binary PLY with a CRLF header was refused");
+        assert_eq!(back.meshes[0].positions, positions);
+    }
+
+    /// A comment in Latin-1 is not valid UTF-8. Decoding it lossily before
+    /// counting turned one byte into three and moved the start of the body.
+    #[test]
+    fn a_non_utf8_comment_does_not_move_a_binary_body() {
+        let (header, body, positions) = binary_box();
+        let mut bytes = b"ply\ncomment Gr\xF6\xDFe in mm\n".to_vec();
+        bytes.extend_from_slice(&header[b"ply\n".len()..]);
+        bytes.extend_from_slice(&body);
+        let back = read(&bytes).expect("a Latin-1 comment made the file unreadable");
+        assert_eq!(back.meshes[0].positions, positions);
     }
 
     #[test]
