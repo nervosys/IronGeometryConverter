@@ -64,6 +64,5 @@ codegen-units = 1
 # BSD-3-Clause component for the WHATWG index data. IronWebCharCoding
 # implements the same Encoding Standard with tables built from Unicode/ICU data
 # instead, and its `encoding_rs` facade stands in for it here.
-# TODO: switch to the git URL once github.com/nervosys/IronWebCharCoding exists.
 [patch.crates-io]
-encoding_rs = { path = "../IronWebCharCoding/crates/encoding_rs-compat" }
+encoding_rs = { git = "https://github.com/nervosys/IronWebCharCoding", rev = "486e7a06dc656965768f8bd4224c4ff33995d200" }
