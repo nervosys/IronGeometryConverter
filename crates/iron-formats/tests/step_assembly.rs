@@ -114,3 +114,70 @@ fn cheese_loops_are_oriented_by_the_file_and_its_arcs_are_arcs() {
     });
     assert!(partial, "no partial arc in cheese.stp");
 }
+
+/// (distinct materials, faces with a material, faces) of a document's B-reps.
+fn colour_counts(doc: &Document<f64>) -> (usize, usize, usize) {
+    let faces: Vec<_> = doc.breps.iter().flat_map(|b| &b.faces).collect();
+    (
+        doc.materials.len(),
+        faces.iter().filter(|f| f.material.is_some()).count(),
+        faces.len(),
+    )
+}
+
+#[test]
+fn step_colours_are_read_from_the_reference_files() {
+    // cheese.stp: a DRAUGHTING_PRE_DEFINED_COLOUR('yellow') on its one solid.
+    if let Some(doc) = load("cheese.stp") {
+        assert_eq!(colour_counts(&doc), (1, 11, 11));
+        assert_eq!(doc.materials[0].base_color, [1.0, 1.0, 0.0, 1.0]);
+    }
+    // f3d.stp: two COLOUR_RGB styled items; the colours are sRGB in the file and
+    // linear in the document, so (0.4706, 0.5451, 1.0) comes out darker (0.1878, 0.2582, 1.0).
+    if let Some(doc) = load("f3d.stp") {
+        assert_eq!(colour_counts(&doc), (2, 8, 8));
+        let blue = &doc.materials[0].base_color;
+        assert!(
+            (blue[0] - 0.1878).abs() < 1e-3 && blue[2] == 1.0,
+            "{blue:?}"
+        );
+    }
+    // two-parts-transform.stp: one colour per body.
+    if let Some(doc) = load("two-parts-transform.stp") {
+        assert_eq!(colour_counts(&doc), (2, 12, 12));
+        for brep in &doc.breps {
+            let first = brep.faces[0].material;
+            assert!(brep.faces.iter().all(|f| f.material == first));
+        }
+    }
+    // xcaf-colors.stp: bodies coloured red, green and blue, with the faces that
+    // OVER_RIDING_STYLED_ITEMs recolour taking their own.
+    if let Some(doc) = load("xcaf-colors.stp") {
+        let (materials, coloured, faces) = colour_counts(&doc);
+        assert_eq!((materials, faces), (3, 384));
+        assert!(coloured > 300, "{coloured}");
+        let mut names: Vec<&str> = doc.materials.iter().map(|m| m.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["#0000FF", "#00FF00", "#FF0000"]);
+    }
+}
+
+#[test]
+fn coloured_breps_tessellate_with_a_material_per_triangle() {
+    for name in ["cheese.stp", "f3d.stp", "two-parts-transform.stp"] {
+        let Some(doc) = load(name) else { continue };
+        for brep in &doc.breps {
+            let mesh = brep.tessellate(&TessellationOptions::default());
+            let attribute = mesh.attributes.get("material").expect("material attribute");
+            let iron_geom::AttributeData::Int(v) = &attribute.data else {
+                panic!("not an integer attribute");
+            };
+            assert_eq!(v.len(), mesh.num_faces(), "{name}");
+            assert!(
+                v.iter()
+                    .all(|m| (0..doc.materials.len() as i64).contains(m)),
+                "{name}: {v:?}"
+            );
+        }
+    }
+}

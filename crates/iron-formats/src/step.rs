@@ -29,7 +29,7 @@ use crate::registry::{ExportContext, Exporter, ImportContext, Importer};
 use iron_core::{CoordinateFrame, IronError, LengthUnit, Location, Result, Vec3};
 use iron_geom::brep::{Brep, BrepEdge, Curve, EdgeUse, Face, Loop, Shell, Solid, Surface};
 use iron_geom::nurbs::{KnotVector, NurbsCurve, NurbsSurface};
-use iron_geom::{Document, GeometryRef, Mesh, Node};
+use iron_geom::{Document, GeometryRef, Material, Mesh, Node};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -570,11 +570,17 @@ impl Importer for StepImporter {
         // A faceted b-rep is a solid whose faces are planar polygons, so it can
         // be turned into a mesh exactly. Many CAD exporters offer it precisely
         // for consumers that cannot evaluate surfaces.
+        let mut paint = Paint::read(&file, document.materials.len() as u32);
         let (faceted, duplicates) = read_faceted_breps(&file);
-        for mut mesh in faceted {
+        // Which scene node each coloured mesh got, and the material it is to have.
+        let mut coloured: Vec<(usize, u32)> = Vec::new();
+        for (solid, mut mesh) in faceted {
             mesh.name = context.object_name();
             mesh.validate()?;
             document.add_mesh_node(mesh, None)?;
+            if let Some(colour) = paint.solid.get(&solid).copied() {
+                coloured.push((document.scene.nodes.len() - 1, paint.material(colour)));
+            }
         }
         if duplicates > 0 {
             document.record(
@@ -591,7 +597,7 @@ impl Importer for StepImporter {
         // structure owns are still read, so nothing a file contains is dropped.
         let structure = ProductStructure::scan(&file);
         let covered = match structure.plan() {
-            Some(plan) => emit_assembly(&file, &structure, &plan, &mut document)?,
+            Some(plan) => emit_assembly(&file, &structure, &plan, &mut document, &mut paint)?,
             None => Default::default(),
         };
         let (mut faces, mut shells) = all_faces_and_shells(&file);
@@ -601,7 +607,13 @@ impl Importer for StepImporter {
                 .and_then(|e| e.arg(1))
                 .is_some_and(|l| l.refs().iter().any(|f| !covered.contains(f)))
         });
-        let brep = read_brep_of(&file, context.object_name(), &faces, &shells);
+        let brep = read_brep_of(
+            &file,
+            context.object_name(),
+            &faces,
+            &shells,
+            Some(&mut paint),
+        );
         let statistics = brep.statistics();
         if statistics.faces > 0 {
             brep.validate()?;
@@ -609,6 +621,18 @@ impl Importer for StepImporter {
             let mut node = Node::new(context.object_name());
             node.geometry.push(GeometryRef::Brep(id));
             document.scene.add(node, None)?;
+        }
+
+        let made = paint.table.len();
+        let ids = paint.flush(&mut document);
+        for (node, material) in coloured {
+            document.scene.nodes[node].material = ids.get(material as usize).copied();
+        }
+        if made > 0 {
+            document.record(
+                "import_step",
+                format!("{made} colour(s) read from the file's presentation styles"),
+            );
         }
 
         document.record(
@@ -636,7 +660,7 @@ impl Importer for StepImporter {
 /// shell are the same solid in the same place; the shell is built once. Without
 /// that, N solids over a shell of M faces cost N x M, which a file of N + M
 /// lines can make enormous. The second value is how many were not rebuilt.
-fn read_faceted_breps(file: &StepFile) -> (Vec<Mesh<f64>>, usize) {
+fn read_faceted_breps(file: &StepFile) -> (Vec<(u64, Mesh<f64>)>, usize) {
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut duplicates = 0usize;
@@ -690,11 +714,14 @@ fn read_faceted_breps(file: &StepFile) -> (Vec<Mesh<f64>>, usize) {
         if sizes.is_empty() {
             continue;
         }
-        out.push(if sizes.iter().all(|s| *s == 3) {
-            Mesh::from_triangles(positions, indices)
-        } else {
-            Mesh::from_polygons(positions, indices, &sizes)
-        });
+        out.push((
+            solid.id,
+            if sizes.iter().all(|s| *s == 3) {
+                Mesh::from_triangles(positions, indices)
+            } else {
+                Mesh::from_polygons(positions, indices, &sizes)
+            },
+        ));
     }
     (out, duplicates)
 }
@@ -720,9 +747,16 @@ fn all_faces_and_shells(file: &StepFile) -> (Vec<u64>, Vec<u64>) {
 ///
 /// Vertices, edges, loops and surfaces are created when a face first needs them,
 /// so a model made of several bodies does not drag every body's topology into each.
-fn read_brep_of(file: &StepFile, name: String, faces: &[u64], shells: &[u64]) -> Brep<f64> {
+fn read_brep_of(
+    file: &StepFile,
+    name: String,
+    faces: &[u64],
+    shells: &[u64],
+    paint: Option<&mut Paint>,
+) -> Brep<f64> {
     let mut b = BrepBuilder {
         file,
+        paint,
         brep: Brep::new().with_name(name),
         vertex_of: BTreeMap::new(),
         edge_of: BTreeMap::new(),
@@ -764,6 +798,7 @@ fn read_brep_of(file: &StepFile, name: String, faces: &[u64], shells: &[u64]) ->
 
 struct BrepBuilder<'a> {
     file: &'a StepFile,
+    paint: Option<&'a mut Paint>,
     brep: Brep<f64>,
     vertex_of: BTreeMap<u64, u32>,
     edge_of: BTreeMap<u64, Option<u32>>,
@@ -938,10 +973,15 @@ impl BrepBuilder<'_> {
             return;
         }
 
+        let material = match self.paint.as_deref_mut() {
+            Some(paint) => paint.face.get(&id).copied().map(|c| paint.material(c)),
+            None => None,
+        };
         self.brep.faces.push(Face {
             surface,
             loops,
             reversed: matches!(entity.arg(3), Some(Arg::Enum(e)) if e == "F"),
+            material,
             loops_oriented: oriented,
         });
         self.face_of.insert(id, (self.brep.faces.len() - 1) as u32);
@@ -1843,38 +1883,42 @@ impl<'a> ProductStructure<'a> {
 
     /// The faces and shells under a set of solids.
     fn faces_and_shells(&self, solids: &[u64]) -> (Vec<u64>, Vec<u64>) {
-        let file = self.file;
-        let mut shells: Vec<u64> = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
-        for s in solids {
-            let Some(e) = file.get(*s) else { continue };
-            let mut found: Vec<u64> = Vec::new();
-            match e.kind.as_str() {
-                "MANIFOLD_SOLID_BREP" => found.extend(e.arg(1).and_then(Arg::as_ref)),
-                "BREP_WITH_VOIDS" => {
-                    found.extend(e.arg(1).and_then(Arg::as_ref));
-                    for v in e.arg(2).map(Arg::refs).unwrap_or_default() {
-                        // ORIENTED_CLOSED_SHELL(name, *, closed_shell_element, orientation)
-                        match file.get(v) {
-                            Some(o) if o.kind == "ORIENTED_CLOSED_SHELL" => {
-                                found.extend(o.arg(2).and_then(Arg::as_ref))
-                            }
-                            _ => found.push(v),
+        solid_faces_and_shells(self.file, solids)
+    }
+}
+
+/// The faces and shells under a set of solids.
+fn solid_faces_and_shells(file: &StepFile, solids: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let mut shells: Vec<u64> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for s in solids {
+        let Some(e) = file.get(*s) else { continue };
+        let mut found: Vec<u64> = Vec::new();
+        match e.kind.as_str() {
+            "MANIFOLD_SOLID_BREP" => found.extend(e.arg(1).and_then(Arg::as_ref)),
+            "BREP_WITH_VOIDS" => {
+                found.extend(e.arg(1).and_then(Arg::as_ref));
+                for v in e.arg(2).map(Arg::refs).unwrap_or_default() {
+                    // ORIENTED_CLOSED_SHELL(name, *, closed_shell_element, orientation)
+                    match file.get(v) {
+                        Some(o) if o.kind == "ORIENTED_CLOSED_SHELL" => {
+                            found.extend(o.arg(2).and_then(Arg::as_ref))
                         }
+                        _ => found.push(v),
                     }
                 }
-                _ => found.extend(e.arg(1).map(Arg::refs).unwrap_or_default()),
             }
-            shells.extend(found.into_iter().filter(|sh| seen.insert(*sh)));
+            _ => found.extend(e.arg(1).map(Arg::refs).unwrap_or_default()),
         }
-        let mut faces = Vec::new();
-        for sh in &shells {
-            if let Some(e) = file.get(*sh) {
-                faces.extend(e.arg(1).map(Arg::refs).unwrap_or_default());
-            }
-        }
-        (faces, shells)
+        shells.extend(found.into_iter().filter(|sh| seen.insert(*sh)));
     }
+    let mut faces = Vec::new();
+    for sh in &shells {
+        if let Some(e) = file.get(*sh) {
+            faces.extend(e.arg(1).map(Arg::refs).unwrap_or_default());
+        }
+    }
+    (faces, shells)
 }
 
 /// `(rep_1, rep_2, transformation)` of a representation relationship, in either its
@@ -1922,6 +1966,7 @@ fn emit_assembly(
     structure: &ProductStructure,
     plan: &Plan,
     document: &mut Document<f64>,
+    paint: &mut Paint,
 ) -> Result<std::collections::BTreeSet<u64>> {
     let mut covered = std::collections::BTreeSet::new();
     let mut made: Vec<Option<iron_core::EntityId>> = vec![None; plan.shapes.len()];
@@ -1936,7 +1981,7 @@ fn emit_assembly(
                 None => {
                     let (faces, shells) = structure.faces_and_shells(&plan.shapes[shape]);
                     covered.extend(faces.iter().copied());
-                    let brep = read_brep_of(file, p.name.clone(), &faces, &shells);
+                    let brep = read_brep_of(file, p.name.clone(), &faces, &shells, Some(paint));
                     brep.validate()?;
                     summary.push(brep.statistics().summary());
                     let id = document.add_brep(brep);
@@ -1973,6 +2018,312 @@ fn emit_assembly(
         );
     }
     Ok(covered)
+}
+
+// ------------------------------------------------------------------------------------------------
+// Colours
+// ------------------------------------------------------------------------------------------------
+
+/// A colour as a STEP file states it: sRGB, with alpha.
+type Rgba = [f32; 4];
+
+/// The colours of a STEP file, worked out per face, and the materials they become.
+///
+/// A `STYLED_ITEM` (or `OVER_RIDING_STYLED_ITEM`) names an item and the colour it is
+/// drawn in, through `PRESENTATION_STYLE_ASSIGNMENT` > `SURFACE_STYLE_USAGE` >
+/// `SURFACE_SIDE_STYLE` > `SURFACE_STYLE_FILL_AREA` > `FILL_AREA_STYLE` >
+/// `FILL_AREA_STYLE_COLOUR` > a colour. The item can be a face, a shell, a solid, or
+/// a whole shape representation, and the most specific one wins: a face's own colour
+/// beats its shell's, which beats its solid's, which beats the representation's.
+#[derive(Default)]
+struct Paint {
+    /// Colour of each `ADVANCED_FACE` / `FACE_SURFACE`.
+    face: BTreeMap<u64, Rgba>,
+    /// Colour of each solid (or the representation holding it), for the solids read
+    /// as meshes, which have no faces of their own to carry one.
+    solid: BTreeMap<u64, Rgba>,
+    /// Where the document's material table starts.
+    base: u32,
+    /// The materials made so far, and which colour each is.
+    table: Vec<Material>,
+    made: BTreeMap<[u32; 4], usize>,
+}
+
+/// Solids: the items a styled item most often names.
+const SOLID_KINDS: [&str; 4] = [
+    "MANIFOLD_SOLID_BREP",
+    "BREP_WITH_VOIDS",
+    "SHELL_BASED_SURFACE_MODEL",
+    "FACETED_BREP",
+];
+
+/// A colour name STEP allows for `DRAUGHTING_PRE_DEFINED_COLOUR`.
+fn named_colour(name: &str) -> Option<[f32; 3]> {
+    Some(match name.trim().to_ascii_lowercase().as_str() {
+        "red" => [1.0, 0.0, 0.0],
+        "green" => [0.0, 1.0, 0.0],
+        "blue" => [0.0, 0.0, 1.0],
+        "yellow" => [1.0, 1.0, 0.0],
+        "magenta" => [1.0, 0.0, 1.0],
+        "cyan" => [0.0, 1.0, 1.0],
+        "black" => [0.0, 0.0, 0.0],
+        "white" => [1.0, 1.0, 1.0],
+        _ => return None,
+    })
+}
+
+/// sRGB to linear, the convention of the document's materials.
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The colour a colour entity names.
+fn colour_of(file: &StepFile, id: u64) -> Option<[f32; 3]> {
+    let e = file.get(id)?;
+    if let Some(args) = e.part("COLOUR_RGB") {
+        let c = |i: usize| args.get(i).and_then(Arg::as_number);
+        let (r, g, b) = (c(1)?, c(2)?, c(3)?);
+        if [r, g, b].iter().all(|v| v.is_finite()) {
+            return Some([r, g, b].map(|v| v.clamp(0.0, 1.0) as f32));
+        }
+        return None;
+    }
+    // DRAUGHTING_PRE_DEFINED_COLOUR(name) and PRE_DEFINED_COLOUR(name).
+    let args = e
+        .part("DRAUGHTING_PRE_DEFINED_COLOUR")
+        .or_else(|| e.part("PRE_DEFINED_COLOUR"))?;
+    named_colour(args.first().and_then(Arg::as_text)?)
+}
+
+/// The colour and the transparency one `SURFACE_SIDE_STYLE` element contributes.
+fn side_style_element(file: &StepFile, id: u64) -> (Option<[f32; 3]>, Option<f64>) {
+    let Some(e) = file.get(id) else {
+        return (None, None);
+    };
+    let transparency = |id: u64| {
+        file.expect(id, "SURFACE_STYLE_TRANSPARENT")
+            .and_then(|t| t.arg(0))
+            .and_then(Arg::as_number)
+    };
+    match e.kind.as_str() {
+        // SURFACE_STYLE_FILL_AREA(fill_area) > FILL_AREA_STYLE(name, (colour styles)).
+        "SURFACE_STYLE_FILL_AREA" => {
+            let colour = e
+                .arg(0)
+                .and_then(Arg::as_ref)
+                .and_then(|f| file.expect(f, "FILL_AREA_STYLE"))
+                .and_then(|f| f.arg(1))
+                .map(Arg::refs)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|s| file.expect(s, "FILL_AREA_STYLE_COLOUR"))
+                .find_map(|c| {
+                    c.arg(1)
+                        .and_then(Arg::as_ref)
+                        .and_then(|c| colour_of(file, c))
+                });
+            (colour, None)
+        }
+        "SURFACE_STYLE_TRANSPARENT" => (None, transparency(id)),
+        // SURFACE_STYLE_RENDERING(method, colour) and its _WITH_PROPERTIES form, whose
+        // last argument lists properties among which may be a transparency.
+        "SURFACE_STYLE_RENDERING" | "SURFACE_STYLE_RENDERING_WITH_PROPERTIES" => {
+            let colour = e
+                .arg(1)
+                .and_then(Arg::as_ref)
+                .and_then(|c| colour_of(file, c));
+            let t = e
+                .arg(2)
+                .map(Arg::refs)
+                .unwrap_or_default()
+                .into_iter()
+                .find_map(transparency);
+            (colour, t)
+        }
+        _ => (None, None),
+    }
+}
+
+/// The colour a `STYLED_ITEM`'s style list gives its item, if any: the first
+/// surface colour among its presentation style assignments. A style that applies
+/// only to the back side of a surface counts only when no other does.
+fn styled_colour(file: &StepFile, styles: &Arg) -> Option<Rgba> {
+    let mut back: Option<Rgba> = None;
+    for assignment in styles.refs() {
+        // PRESENTATION_STYLE_ASSIGNMENT((styles)); BY_CONTEXT adds a context after it.
+        let Some(a) = file.get(assignment) else {
+            continue;
+        };
+        for usage in a.arg(0).map(Arg::refs).unwrap_or_default() {
+            // SURFACE_STYLE_USAGE(side, style).
+            let Some(u) = file.expect(usage, "SURFACE_STYLE_USAGE") else {
+                continue;
+            };
+            let negative = matches!(u.arg(0), Some(Arg::Enum(s)) if s == "NEGATIVE");
+            let Some(side) = u
+                .arg(1)
+                .and_then(Arg::as_ref)
+                .and_then(|s| file.expect(s, "SURFACE_SIDE_STYLE"))
+            else {
+                continue;
+            };
+            // SURFACE_SIDE_STYLE(name, (elements)).
+            let (mut colour, mut transparency) = (None, None);
+            for element in side.arg(1).map(Arg::refs).unwrap_or_default() {
+                let (c, t) = side_style_element(file, element);
+                colour = colour.or(c);
+                transparency = transparency.or(t);
+            }
+            let Some([r, g, b]) = colour else { continue };
+            let alpha = transparency.map_or(1.0, |t| (1.0 - t).clamp(0.0, 1.0)) as f32;
+            if negative {
+                back = back.or(Some([r, g, b, alpha]));
+            } else {
+                return Some([r, g, b, alpha]);
+            }
+        }
+    }
+    back
+}
+
+/// The faces under an item that carries geometry: a face, a shell or a solid.
+fn faces_under(file: &StepFile, id: u64) -> Vec<u64> {
+    let Some(e) = file.get(id) else {
+        return Vec::new();
+    };
+    match e.kind.as_str() {
+        "ADVANCED_FACE" | "FACE_SURFACE" => vec![id],
+        "CLOSED_SHELL" | "OPEN_SHELL" => e.arg(1).map(Arg::refs).unwrap_or_default(),
+        k if SOLID_KINDS.contains(&k) => solid_faces_and_shells(file, &[id]).0,
+        _ => Vec::new(),
+    }
+}
+
+impl Paint {
+    /// Read every styled item of the file.
+    fn read(file: &StepFile, base: u32) -> Self {
+        // (rank, overriding, item, colour): rank 0 for a representation, 1 for a
+        // solid, 2 for a shell, 3 for a face. Applied in that order, with an
+        // overriding styled item after the plain ones of its rank, so later writes
+        // win.
+        let mut styled: Vec<(u8, bool, u64, Rgba)> = Vec::new();
+        for e in file.entities.values() {
+            let overriding = match e.kind.as_str() {
+                "STYLED_ITEM" => false,
+                "OVER_RIDING_STYLED_ITEM" => true,
+                _ => continue,
+            };
+            // STYLED_ITEM(name, (styles), item).
+            let (Some(styles), Some(item)) = (e.arg(1), e.arg(2).and_then(Arg::as_ref)) else {
+                continue;
+            };
+            let Some(colour) = styled_colour(file, styles) else {
+                continue;
+            };
+            let Some(target) = file.get(item) else {
+                continue;
+            };
+            let rank = match target.kind.as_str() {
+                "ADVANCED_FACE" | "FACE_SURFACE" => 3,
+                "CLOSED_SHELL" | "OPEN_SHELL" => 2,
+                k if SOLID_KINDS.contains(&k) => 1,
+                k if k.contains("REPRESENTATION") => 0,
+                _ => continue,
+            };
+            styled.push((rank, overriding, item, colour));
+        }
+        // A stable sort keeps file order within a rank, so the last styled item
+        // naming a target is the one that counts; the others are dropped here, so
+        // that a thousand styles on one large target cost one expansion.
+        styled.sort_by_key(|(rank, overriding, ..)| (*rank, *overriding));
+        let mut seen = std::collections::BTreeSet::new();
+        styled.reverse();
+        styled.retain(|(_, _, item, _)| seen.insert(*item));
+        styled.reverse();
+
+        let mut paint = Self {
+            base,
+            ..Self::default()
+        };
+        // Colours by level first; faces are found from them once, at the end.
+        let mut shell: BTreeMap<u64, Rgba> = BTreeMap::new();
+        let mut loose: BTreeMap<u64, Rgba> = BTreeMap::new();
+        for (rank, _, item, colour) in styled {
+            match rank {
+                // A representation stands for the solids among its items.
+                0 => {
+                    let items = file
+                        .get(item)
+                        .and_then(|r| r.arg(1))
+                        .map(Arg::refs)
+                        .unwrap_or_default();
+                    for item in items {
+                        if file
+                            .get(item)
+                            .is_some_and(|e| SOLID_KINDS.contains(&e.kind.as_str()))
+                        {
+                            paint.solid.insert(item, colour);
+                        } else {
+                            // A shell or face listed directly: below everything.
+                            loose.insert(item, colour);
+                        }
+                    }
+                }
+                1 => {
+                    paint.solid.insert(item, colour);
+                }
+                2 => {
+                    shell.insert(item, colour);
+                }
+                _ => {
+                    paint.face.insert(item, colour);
+                }
+            }
+        }
+        // The most specific colour wins: a face's own, then its shell's, then its
+        // solid's, then a representation's. Each shell and solid is expanded once.
+        for (id, colour) in shell.iter().chain(&paint.solid).chain(&loose) {
+            for face in faces_under(file, *id) {
+                paint.face.entry(face).or_insert(*colour);
+            }
+        }
+        paint
+    }
+
+    /// The index in the document's material table of the material for a colour.
+    fn material(&mut self, colour: Rgba) -> u32 {
+        // `+ 0.0` turns -0.0 into 0.0, so the two share one material.
+        let colour = colour.map(|c| c + 0.0);
+        let key = colour.map(f32::to_bits);
+        let index = match self.made.get(&key) {
+            Some(i) => *i,
+            None => {
+                let [r, g, b, a] = colour;
+                let byte = |v: f32| (v * 255.0).round() as u8;
+                let mut m =
+                    Material::named(format!("#{:02X}{:02X}{:02X}", byte(r), byte(g), byte(b)));
+                m.base_color = [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a];
+                self.table.push(m);
+                self.made.insert(key, self.table.len() - 1);
+                self.table.len() - 1
+            }
+        };
+        self.base + index as u32
+    }
+
+    /// Add the materials made to the document, in the order the faces were given
+    /// their indices, and return their ids.
+    fn flush(&mut self, document: &mut Document<f64>) -> Vec<iron_core::EntityId> {
+        debug_assert_eq!(document.materials.len() as u32, self.base);
+        self.table
+            .drain(..)
+            .map(|m| document.add_material(m))
+            .collect()
+    }
 }
 
 /// Writes STEP as a faceted b-rep.
@@ -2145,7 +2496,7 @@ mod tests {
 
     fn read_brep(file: &StepFile, name: String) -> Brep<f64> {
         let (faces, shells) = all_faces_and_shells(file);
-        read_brep_of(file, name, &faces, &shells)
+        read_brep_of(file, name, &faces, &shells, None)
     }
 
     fn read_all(text: &str) -> Brep<f64> {
@@ -2759,6 +3110,255 @@ mod tests {
         brep.validate().unwrap();
         assert_eq!(brep.shells.len(), 1);
         assert!(brep.shells[0].closed);
+    }
+
+    /// The styling chain giving `item` the colour `colour` (a colour entity's text),
+    /// using ids `n..=n + 7`; the styled item is `#(n + 7)`.
+    fn styled(n: u64, item: u64, colour: &str, overriding: bool) -> String {
+        let kind = if overriding {
+            format!(
+                "OVER_RIDING_STYLED_ITEM('over',(#{}),#{item},#{item})",
+                n + 6
+            )
+        } else {
+            format!("STYLED_ITEM('color',(#{}),#{item})", n + 6)
+        };
+        format!(
+            "#{n} = {colour};\n\
+             #{} = FILL_AREA_STYLE_COLOUR('',#{n});\n\
+             #{} = FILL_AREA_STYLE('',(#{}));\n\
+             #{} = SURFACE_STYLE_FILL_AREA(#{});\n\
+             #{} = SURFACE_SIDE_STYLE('',(#{}));\n\
+             #{} = SURFACE_STYLE_USAGE(.BOTH.,#{});\n\
+             #{} = PRESENTATION_STYLE_ASSIGNMENT((#{}));\n\
+             #{} = {kind};\n",
+            n + 1,
+            n + 2,
+            n + 1,
+            n + 3,
+            n + 2,
+            n + 4,
+            n + 3,
+            n + 5,
+            n + 4,
+            n + 6,
+            n + 5,
+            n + 7,
+        )
+    }
+
+    #[test]
+    fn a_face_colour_becomes_a_material_on_the_face_and_its_triangles() {
+        use iron_geom::{AttributeData, TessellationOptions};
+        let text = wrap(&format!(
+            "{}{}",
+            square_face(".T.", ".T."),
+            styled(70, 50, "COLOUR_RGB('',1.,0.5,0.)", false)
+        ));
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.materials.len(), 1);
+        let m = &doc.materials[0];
+        // sRGB (1, 0.5, 0) is linear (1, 0.2140, 0).
+        assert!((m.base_color[0] - 1.0).abs() < 1e-6);
+        assert!(
+            (m.base_color[1] - 0.21404).abs() < 1e-4,
+            "{:?}",
+            m.base_color
+        );
+        assert!(m.base_color[2].abs() < 1e-6 && m.base_color[3] == 1.0);
+        assert_eq!(m.name, "#FF8000");
+        assert_eq!(doc.breps[0].faces[0].material, Some(0));
+        let mesh = doc.breps[0].tessellate(&TessellationOptions::default());
+        let AttributeData::Int(v) = &mesh.attributes.get("material").unwrap().data else {
+            panic!("not an int attribute");
+        };
+        assert_eq!(v.len(), mesh.num_faces());
+        assert!(v.iter().all(|i| *i == 0));
+    }
+
+    #[test]
+    fn an_uncoloured_file_has_no_materials() {
+        let doc = StepImporter
+            .read(MINIMAL.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert!(doc.materials.is_empty());
+        assert!(doc.breps[0].faces.iter().all(|f| f.material.is_none()));
+    }
+
+    #[test]
+    fn the_most_specific_colour_wins() {
+        // Two faces in one shell in one solid, all inside one representation.
+        let mut text = String::from(
+            "#1 = ADVANCED_FACE('',(),$,.T.);\n\
+             #2 = ADVANCED_FACE('',(),$,.T.);\n\
+             #3 = CLOSED_SHELL('',(#1,#2));\n\
+             #4 = MANIFOLD_SOLID_BREP('',#3);\n\
+             #5 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#4),$);\n",
+        );
+        text += &styled(10, 5, "DRAUGHTING_PRE_DEFINED_COLOUR('green')", false);
+        text += &styled(20, 4, "DRAUGHTING_PRE_DEFINED_COLOUR('red')", false);
+        text += &styled(30, 2, "COLOUR_RGB('',0.,0.,1.)", true);
+        let file = parse(&wrap(&text)).unwrap();
+        let paint = Paint::read(&file, 0);
+        // The representation says green, the solid says red, the overriding item
+        // on face 2 says blue.
+        assert_eq!(paint.face[&1], [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(paint.face[&2], [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(paint.solid[&4], [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_shell_colour_beats_its_solid_whatever_the_file_order() {
+        let mut text = String::from(
+            "#1 = ADVANCED_FACE('',(),$,.T.);\n\
+             #3 = CLOSED_SHELL('',(#1));\n\
+             #4 = MANIFOLD_SOLID_BREP('',#3);\n",
+        );
+        // The shell's style comes first in the file and the solid's after it.
+        text += &styled(10, 3, "COLOUR_RGB('',0.,0.,1.)", false);
+        text += &styled(20, 4, "DRAUGHTING_PRE_DEFINED_COLOUR('red')", false);
+        let file = parse(&wrap(&text)).unwrap();
+        let paint = Paint::read(&file, 0);
+        assert_eq!(paint.face[&1], [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn many_styles_on_one_target_keep_the_last_and_negative_zero_shares_a_material() {
+        let mut text = String::from(
+            "#1 = ADVANCED_FACE('',(),$,.T.);\n\
+             #3 = CLOSED_SHELL('',(#1));\n\
+             #4 = MANIFOLD_SOLID_BREP('',#3);\n",
+        );
+        for i in 0..50u64 {
+            text += &styled(100 + i * 10, 4, "COLOUR_RGB('',1.,0.,0.)", false);
+        }
+        text += &styled(1000, 4, "COLOUR_RGB('',0.,-0.,1.)", false);
+        let file = parse(&wrap(&text)).unwrap();
+        let mut paint = Paint::read(&file, 0);
+        assert_eq!(paint.face[&1], [0.0, 0.0, 1.0, 1.0]);
+        let a = paint.material([0.0, -0.0, 1.0, 1.0]);
+        let b = paint.material([0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn every_predefined_colour_name_and_a_transparency_are_read() {
+        for (name, rgb) in [
+            ("red", [1.0, 0.0, 0.0]),
+            ("green", [0.0, 1.0, 0.0]),
+            ("blue", [0.0, 0.0, 1.0]),
+            ("yellow", [1.0, 1.0, 0.0]),
+            ("magenta", [1.0, 0.0, 1.0]),
+            ("cyan", [0.0, 1.0, 1.0]),
+            ("black", [0.0, 0.0, 0.0]),
+            ("white", [1.0, 1.0, 1.0]),
+        ] {
+            assert_eq!(named_colour(name), Some(rgb), "{name}");
+        }
+        assert_eq!(named_colour("Chartreuse"), None);
+
+        // A rendering style with a transparency property: alpha = 1 - transparency.
+        let text = "#1 = COLOUR_RGB('',1.,1.,1.);\n\
+            #2 = SURFACE_STYLE_TRANSPARENT(0.75);\n\
+            #3 = SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.NORMAL_SHADING.,#1,(#2));\n\
+            #4 = SURFACE_SIDE_STYLE('',(#3));\n\
+            #5 = SURFACE_STYLE_USAGE(.BOTH.,#4);\n\
+            #6 = PRESENTATION_STYLE_ASSIGNMENT((#5));\n";
+        let file = parse(&wrap(text)).unwrap();
+        let c = styled_colour(&file, &Arg::List(vec![Arg::Ref(6)])).unwrap();
+        assert_eq!(c[..3], [1.0, 1.0, 1.0]);
+        assert!((c[3] - 0.25).abs() < 1e-6, "{c:?}");
+
+        // A transparency among the side style's own elements counts too.
+        let text = "#1 = COLOUR_RGB('',1.,0.,0.);\n\
+            #2 = FILL_AREA_STYLE_COLOUR('',#1);\n\
+            #3 = FILL_AREA_STYLE('',(#2));\n\
+            #4 = SURFACE_STYLE_FILL_AREA(#3);\n\
+            #5 = SURFACE_STYLE_TRANSPARENT(0.5);\n\
+            #6 = SURFACE_SIDE_STYLE('',(#4,#5));\n\
+            #7 = SURFACE_STYLE_USAGE(.BOTH.,#6);\n\
+            #8 = PRESENTATION_STYLE_ASSIGNMENT((#7));\n";
+        let file = parse(&wrap(text)).unwrap();
+        let c = styled_colour(&file, &Arg::List(vec![Arg::Ref(8)])).unwrap();
+        assert_eq!(c, [1.0, 0.0, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn a_back_side_style_is_used_only_when_nothing_else_is() {
+        let style = |side: &str, colour: &str| {
+            format!(
+                "#1 = COLOUR_RGB('',{colour});\n\
+                 #2 = FILL_AREA_STYLE_COLOUR('',#1);\n\
+                 #3 = FILL_AREA_STYLE('',(#2));\n\
+                 #4 = SURFACE_STYLE_FILL_AREA(#3);\n\
+                 #5 = SURFACE_SIDE_STYLE('',(#4));\n\
+                 #6 = SURFACE_STYLE_USAGE({side},#5);\n"
+            )
+        };
+        let back = parse(&wrap(&format!(
+            "{}#7 = PRESENTATION_STYLE_ASSIGNMENT((#6));\n",
+            style(".NEGATIVE.", "0.,1.,0.")
+        )))
+        .unwrap();
+        assert_eq!(
+            styled_colour(&back, &Arg::List(vec![Arg::Ref(7)])),
+            Some([0.0, 1.0, 0.0, 1.0])
+        );
+        // A front-side style listed after it still wins.
+        let both = parse(&wrap(&format!(
+            "{}#8 = COLOUR_RGB('',1.,0.,0.);\n\
+             #9 = FILL_AREA_STYLE_COLOUR('',#8);\n\
+             #10 = FILL_AREA_STYLE('',(#9));\n\
+             #11 = SURFACE_STYLE_FILL_AREA(#10);\n\
+             #12 = SURFACE_SIDE_STYLE('',(#11));\n\
+             #13 = SURFACE_STYLE_USAGE(.POSITIVE.,#12);\n\
+             #7 = PRESENTATION_STYLE_ASSIGNMENT((#6,#13));\n",
+            style(".NEGATIVE.", "0.,1.,0.")
+        )))
+        .unwrap();
+        assert_eq!(
+            styled_colour(&both, &Arg::List(vec![Arg::Ref(7)])),
+            Some([1.0, 0.0, 0.0, 1.0])
+        );
+    }
+
+    #[test]
+    fn a_colour_on_a_part_follows_it_into_every_instance() {
+        // `two_instances` is a whole file; put the styling inside its data section.
+        let trailer = "ENDSEC;\nEND-ISO-10303-21;\n";
+        let text = two_instances().replace(trailer, "")
+            + &styled(900, 161, "COLOUR_RGB('',0.,1.,0.)", false)
+            + trailer;
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.breps.len(), 1);
+        assert_eq!(doc.materials.len(), 1);
+        assert_eq!(doc.breps[0].faces[0].material, Some(0));
+    }
+
+    #[test]
+    fn a_coloured_faceted_solid_gives_its_node_a_material() {
+        let text = wrap(&format!(
+            "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #2 = CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #3 = CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #4 = POLY_LOOP('',(#1,#2,#3));\n\
+             #5 = FACE_OUTER_BOUND('',#4,.T.);\n\
+             #6 = FACE_SURFACE('',(#5),$,.T.);\n\
+             #7 = CLOSED_SHELL('',(#6));\n\
+             #8 = FACETED_BREP('part',#7);\n{}",
+            styled(20, 8, "DRAUGHTING_PRE_DEFINED_COLOUR('cyan')", false)
+        ));
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.materials.len(), 1);
+        let node = &doc.scene.nodes[0];
+        assert_eq!(node.material, Some(doc.materials[0].id));
+        assert_eq!(doc.materials[0].name, "#00FFFF");
     }
 
     #[test]

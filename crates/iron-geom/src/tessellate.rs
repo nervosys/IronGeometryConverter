@@ -170,6 +170,28 @@ impl<S: Scalar> Brep<S> {
             mesh.attributes
                 .set(names::NORMAL, Domain::Corner, AttributeData::Vec3(normals));
         }
+        // Faces a source coloured carry that to their triangles, the convention a
+        // 3MF or glTF mesh uses: a per-face index into the document's materials,
+        // `-1` for a face with none.
+        if self.faces.iter().any(|f| f.material.is_some()) {
+            let per_triangle: Vec<i64> = builder
+                .tri_face
+                .iter()
+                .map(|f| {
+                    self.faces
+                        .get(*f as usize)
+                        .and_then(|f| f.material)
+                        .map_or(-1, i64::from)
+                })
+                .collect();
+            if !per_triangle.is_empty() {
+                mesh.attributes.set(
+                    names::MATERIAL,
+                    Domain::Face,
+                    AttributeData::Int(per_triangle),
+                );
+            }
+        }
         (mesh, report)
     }
 }
@@ -2124,6 +2146,10 @@ struct Builder {
     map: HashMap<[u64; 3], u32>,
     idx: Vec<u32>,
     nrm: Vec<P3>,
+    /// The source face of each triangle.
+    tri_face: Vec<u32>,
+    /// The face the triangles being added belong to.
+    current: u32,
     min_area2: f64,
 }
 
@@ -2161,6 +2187,7 @@ impl Builder {
         }
         self.idx.truncate(mark.1);
         self.nrm.truncate(mark.1);
+        self.tri_face.truncate(mark.1 / 3);
     }
 
     fn triangle(&mut self, p: [P3; 3], n: [P3; 3]) {
@@ -2177,6 +2204,7 @@ impl Builder {
         }
         self.idx.extend_from_slice(&ids);
         self.nrm.extend_from_slice(&n);
+        self.tri_face.push(self.current);
     }
 }
 
@@ -2320,6 +2348,8 @@ impl Model {
             map: HashMap::new(),
             idx: Vec::new(),
             nrm: Vec::new(),
+            tri_face: Vec::new(),
+            current: 0,
             min_area2: (1e-9 * diag).powi(4),
         };
 
@@ -2480,6 +2510,7 @@ impl Model {
                 continue;
             }
             let mark = builder.mark();
+            builder.current = w.index as u32;
             let before = w.work.get();
             let r = if spent > WORK_BUDGET {
                 Err(exhausted.to_string())
@@ -2502,6 +2533,7 @@ impl Model {
             let w = &works[wi];
             let Geo::Nurbs(n) = &w.geo else { continue };
             let mark = builder.mark();
+            builder.current = w.index as u32;
             // The face's own allowance may be gone; the stand-in gets a fresh, small one.
             n.budget.set(FACE_WORK / 4);
             n.starved.set(false);
@@ -3063,6 +3095,7 @@ mod tests {
             loops,
             reversed,
             loops_oriented: false,
+            material: None,
         });
     }
 
@@ -3190,6 +3223,35 @@ mod tests {
             assert!(normals(&oriented).iter().all(|n| (n.z() - z).abs() < 1e-12));
             assert!(winding_agreement(&oriented) > 0.97);
         }
+    }
+
+    #[test]
+    fn face_materials_reach_the_triangles() {
+        let opts = TessellationOptions::default();
+        // No face coloured: no attribute at all, as before.
+        let plain = square_with_hole(false).tessellate(&opts);
+        assert!(plain.attributes.get(names::MATERIAL).is_none());
+
+        // Two faces on the same surface, one coloured: its triangles carry its index and
+        // the other's carry -1.
+        let mut b = square_with_hole(false);
+        b.faces[0].material = Some(4);
+        let mut second = b.faces[0].clone();
+        second.material = None;
+        b.faces.push(second);
+        let (m, report) = b.tessellate_with_report(&opts);
+        assert_eq!(report.meshed, 2, "{:?}", report.skipped);
+        let AttributeData::Int(v) = &m.attributes.get(names::MATERIAL).unwrap().data else {
+            panic!("material is not an integer attribute");
+        };
+        assert_eq!(
+            m.attributes.get(names::MATERIAL).unwrap().domain,
+            Domain::Face
+        );
+        assert_eq!(v.len(), m.num_faces());
+        let half = v.len() / 2;
+        assert!(v[..half].iter().all(|m| *m == 4), "{v:?}");
+        assert!(v[half..].iter().all(|m| *m == -1), "{v:?}");
     }
 
     #[test]
@@ -4230,6 +4292,8 @@ mod tests {
             map: HashMap::new(),
             idx: Vec::new(),
             nrm: Vec::new(),
+            tri_face: Vec::new(),
+            current: 0,
             min_area2: 0.0,
         };
         b.triangle(

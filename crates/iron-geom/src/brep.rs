@@ -176,6 +176,12 @@ pub struct Face {
     pub loops: Vec<u32>,
     /// Whether the face's outward normal opposes the surface's own.
     pub reversed: bool,
+    /// The face's material, as an index into the owning document's material
+    /// table, when the source file coloured it. Tessellation turns it into the
+    /// per-face `material` attribute of the mesh (`-1` where a face has none).
+    /// `None` leaves the face to its node's material, as before.
+    #[serde(default)]
+    pub material: Option<u32>,
     /// Whether every loop is stored in the direction that keeps the face on its
     /// left when seen from the outward side (counter-clockwise for an outer
     /// loop, clockwise for a hole). STEP says this through `FACE_BOUND`'s
@@ -463,6 +469,7 @@ mod tests {
             loops: vec![0],
             reversed: false,
             loops_oriented: false,
+            material: None,
         });
         b
     }

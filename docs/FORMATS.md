@@ -214,6 +214,21 @@ What the reader keeps of the topology, so that nothing downstream has to guess i
   as complex entities. A spline that does not validate is left unread.
 - `SURFACE_CURVE`, `SEAM_CURVE` and `TRIMMED_CURVE` are unwrapped to the 3-D
   curve they carry.
+- **Colours.** `STYLED_ITEM` and `OVER_RIDING_STYLED_ITEM` are followed through
+  `PRESENTATION_STYLE_ASSIGNMENT`, `SURFACE_STYLE_USAGE`, `SURFACE_SIDE_STYLE`,
+  `SURFACE_STYLE_FILL_AREA`, `FILL_AREA_STYLE` and `FILL_AREA_STYLE_COLOUR` to a
+  `COLOUR_RGB` or a `DRAUGHTING_PRE_DEFINED_COLOUR` (red, green, blue, yellow,
+  magenta, cyan, black, white); `SURFACE_STYLE_RENDERING` and a
+  `SURFACE_STYLE_TRANSPARENT` give the alpha. The most specific item wins: a face's
+  own colour, then its shell's, then its solid's, then its shape
+  representation's; among items naming the same thing, the last in the file. A
+  part's colour is the same in every instance of it: a styled item that colours
+  one placed instance differently (through a `MAPPED_ITEM` or an assembly
+  representation) is not applied, and colours on products are not read. STEP
+  colours are sRGB and become the document's linear `Material`s, one per distinct
+  colour. A coloured face carries its material index (`Face.material`), which
+  tessellation turns into the mesh's per-face `material` attribute (`-1` for an
+  uncoloured face); a coloured faceted solid puts the material on its node.
 - **Assemblies.** Each `NEXT_ASSEMBLY_USAGE_OCCURRENCE` becomes a scene node
   placed by its `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` /
   `ITEM_DEFINED_TRANSFORMATION`, and `MAPPED_ITEM`s are placed by their
