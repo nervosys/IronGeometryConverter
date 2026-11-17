@@ -1235,6 +1235,26 @@ fn khr_materials_unlit_sets_the_unlit_extra_and_survives_a_round_trip() {
 }
 
 #[test]
+fn factors_a_material_leaves_out_take_the_gltf_defaults() {
+    // The specification's defaults are 1 for the base colour, metallic and
+    // roughness factors; the engine's own Material defaults must not leak in.
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "materials": [
+            { "name": "bare" },
+            { "name": "partial", "pbrMetallicRoughness": { "metallicFactor": 0.25 } }
+        ]
+    });
+    let doc = read_json(&value).unwrap();
+    let bare = &doc.materials[0];
+    assert_eq!(bare.base_color, [1.0; 4]);
+    assert_eq!((bare.metallic, bare.roughness), (1.0, 1.0));
+    let partial = &doc.materials[1];
+    assert_eq!(partial.base_color, [1.0; 4]);
+    assert_eq!((partial.metallic, partial.roughness), (0.25, 1.0));
+}
+
+#[test]
 fn a_real_asset_with_embedded_textures_exposes_them() {
     // The igv repository's reference data; skipped where it is not checked out.
     let Ok(dir) = std::env::var("IGV_F3D_DATA") else {

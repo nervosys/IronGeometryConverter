@@ -1089,18 +1089,17 @@ fn read_material(
         }
     }
 
+    // A factor the file leaves out takes the glTF default, 1 for all three, not
+    // the engine's own material defaults.
     let pbr = &entry["pbrMetallicRoughness"];
+    material.base_color = [1.0; 4];
     if let Some(color) = pbr["baseColorFactor"].as_array() {
         for (k, v) in color.iter().take(4).enumerate() {
             material.base_color[k] = v.as_f64().unwrap_or(1.0) as f32;
         }
     }
-    if let Some(v) = pbr["metallicFactor"].as_f64() {
-        material.metallic = v as f32;
-    }
-    if let Some(v) = pbr["roughnessFactor"].as_f64() {
-        material.roughness = v as f32;
-    }
+    material.metallic = pbr["metallicFactor"].as_f64().unwrap_or(1.0) as f32;
+    material.roughness = pbr["roughnessFactor"].as_f64().unwrap_or(1.0) as f32;
     if let Some(emissive) = entry["emissiveFactor"].as_array() {
         for (k, v) in emissive.iter().take(3).enumerate() {
             material.emissive[k] = v.as_f64().unwrap_or(0.0) as f32;
