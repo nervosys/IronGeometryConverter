@@ -776,13 +776,16 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-registry",
  "cadmpeg-tessellate",
+ "flate2",
  "iron-autodiff",
  "iron-core",
  "iron-geom",
  "iron-ops",
  "iron-store",
+ "roxmltree",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
