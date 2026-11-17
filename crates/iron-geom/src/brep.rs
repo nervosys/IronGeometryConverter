@@ -176,6 +176,15 @@ pub struct Face {
     pub loops: Vec<u32>,
     /// Whether the face's outward normal opposes the surface's own.
     pub reversed: bool,
+    /// Whether every loop is stored in the direction that keeps the face on its
+    /// left when seen from the outward side (counter-clockwise for an outer
+    /// loop, clockwise for a hole). STEP says this through `FACE_BOUND`'s
+    /// orientation flag, and a reader that has it reverses the loops that need
+    /// it and sets this, so a tessellator need not infer which side of a loop
+    /// the face is on. `false` (also what older serialised data reads back as)
+    /// means the direction is unknown and has to be inferred from geometry.
+    #[serde(default)]
+    pub loops_oriented: bool,
 }
 
 /// A connected set of faces.
@@ -453,6 +462,7 @@ mod tests {
             surface: 0,
             loops: vec![0],
             reversed: false,
+            loops_oriented: false,
         });
         b
     }
@@ -504,11 +514,21 @@ mod tests {
     fn dangling_indices_are_caught() {
         let mut b = square();
         b.faces[0].surface = 9;
-        assert!(b.validate().unwrap_err().to_string().contains("out of range"));
+        assert!(
+            b.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("out of range")
+        );
 
         let mut b = square();
         b.edges[0].start = 42;
-        assert!(b.validate().unwrap_err().to_string().contains("out of range"));
+        assert!(
+            b.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("out of range")
+        );
     }
 
     #[test]

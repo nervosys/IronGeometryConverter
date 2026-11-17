@@ -28,6 +28,7 @@ use crate::format::Format;
 use crate::registry::{ExportContext, Exporter, ImportContext, Importer};
 use iron_core::{CoordinateFrame, IronError, LengthUnit, Location, Result, Vec3};
 use iron_geom::brep::{Brep, BrepEdge, Curve, EdgeUse, Face, Loop, Shell, Solid, Surface};
+use iron_geom::nurbs::{KnotVector, NurbsCurve, NurbsSurface};
 use iron_geom::{Document, GeometryRef, Mesh, Node};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -585,7 +586,22 @@ impl Importer for StepImporter {
             );
         }
 
-        let brep = read_brep(&file, context.object_name());
+        // A file with a product structure puts each body where its assembly says;
+        // one without is a single B-rep at the origin. Faces that no solid of the
+        // structure owns are still read, so nothing a file contains is dropped.
+        let structure = ProductStructure::scan(&file);
+        let covered = match structure.plan() {
+            Some(plan) => emit_assembly(&file, &structure, &plan, &mut document)?,
+            None => Default::default(),
+        };
+        let (mut faces, mut shells) = all_faces_and_shells(&file);
+        faces.retain(|f| !covered.contains(f));
+        shells.retain(|s| {
+            file.get(*s)
+                .and_then(|e| e.arg(1))
+                .is_some_and(|l| l.refs().iter().any(|f| !covered.contains(f)))
+        });
+        let brep = read_brep_of(&file, context.object_name(), &faces, &shells);
         let statistics = brep.statistics();
         if statistics.faces > 0 {
             brep.validate()?;
@@ -683,60 +699,151 @@ fn read_faceted_breps(file: &StepFile) -> (Vec<Mesh<f64>>, usize) {
     (out, duplicates)
 }
 
-/// Build the B-rep topology, preserving analytic surfaces.
-fn read_brep(file: &StepFile, name: String) -> Brep<f64> {
-    let mut brep = Brep::new().with_name(name);
-    let mut vertex_of: BTreeMap<u64, u32> = BTreeMap::new();
-    let mut edge_of: BTreeMap<u64, u32> = BTreeMap::new();
-    let mut surface_of: BTreeMap<u64, u32> = BTreeMap::new();
-    let mut loop_of: BTreeMap<u64, u32> = BTreeMap::new();
-    let mut face_of: BTreeMap<u64, u32> = BTreeMap::new();
+/// Every `ADVANCED_FACE` and `FACE_SURFACE` of the file, and every shell.
+fn all_faces_and_shells(file: &StepFile) -> (Vec<u64>, Vec<u64>) {
+    let faces = file
+        .entities
+        .values()
+        .filter(|e| e.kind == "ADVANCED_FACE" || e.kind == "FACE_SURFACE")
+        .map(|e| e.id)
+        .collect();
+    let shells = file
+        .entities
+        .values()
+        .filter(|e| e.kind == "CLOSED_SHELL" || e.kind == "OPEN_SHELL")
+        .map(|e| e.id)
+        .collect();
+    (faces, shells)
+}
 
-    let mut vertex = |brep: &mut Brep<f64>, id: u64| -> Option<u32> {
-        if let Some(index) = vertex_of.get(&id) {
+/// Build a B-rep from the given `ADVANCED_FACE`s and the shells that gather them.
+///
+/// Vertices, edges, loops and surfaces are created when a face first needs them,
+/// so a model made of several bodies does not drag every body's topology into each.
+fn read_brep_of(file: &StepFile, name: String, faces: &[u64], shells: &[u64]) -> Brep<f64> {
+    let mut b = BrepBuilder {
+        file,
+        brep: Brep::new().with_name(name),
+        vertex_of: BTreeMap::new(),
+        edge_of: BTreeMap::new(),
+        surface_of: BTreeMap::new(),
+        loop_of: BTreeMap::new(),
+        face_of: BTreeMap::new(),
+    };
+    for face in faces {
+        b.face(*face);
+    }
+    for shell_id in shells {
+        let Some(entity) = file.get(*shell_id) else {
+            continue;
+        };
+        let closed = entity.kind == "CLOSED_SHELL";
+        let in_shell: Vec<u32> = entity
+            .arg(1)
+            .map(Arg::refs)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|f| b.face_of.get(f).copied())
+            .collect();
+        if in_shell.is_empty() {
+            continue;
+        }
+        b.brep.shells.push(Shell {
+            faces: in_shell,
+            closed,
+        });
+        if closed {
+            b.brep.solids.push(Solid {
+                outer_shell: (b.brep.shells.len() - 1) as u32,
+                voids: Vec::new(),
+            });
+        }
+    }
+    b.brep
+}
+
+struct BrepBuilder<'a> {
+    file: &'a StepFile,
+    brep: Brep<f64>,
+    vertex_of: BTreeMap<u64, u32>,
+    edge_of: BTreeMap<u64, Option<u32>>,
+    surface_of: BTreeMap<u64, Option<u32>>,
+    /// Keyed by the `EDGE_LOOP` and whether this use of it runs backwards.
+    loop_of: BTreeMap<(u64, bool), Option<u32>>,
+    face_of: BTreeMap<u64, u32>,
+}
+
+impl BrepBuilder<'_> {
+    fn vertex(&mut self, id: u64) -> Option<u32> {
+        if let Some(index) = self.vertex_of.get(&id) {
             return Some(*index);
         }
-        let entity = file.get(id)?;
+        let entity = self.file.get(id)?;
         let point_id = entity.arg(1).and_then(Arg::as_ref)?;
-        let point = file.point(point_id)?;
-        brep.vertices.push(point);
-        let index = (brep.vertices.len() - 1) as u32;
-        vertex_of.insert(id, index);
+        let point = self.file.point(point_id)?;
+        self.brep.vertices.push(point);
+        let index = (self.brep.vertices.len() - 1) as u32;
+        self.vertex_of.insert(id, index);
         Some(index)
-    };
+    }
 
-    // Edges, with their curve geometry where it is analytic.
-    for entity in file.of_kind("EDGE_CURVE") {
-        let (Some(start_id), Some(end_id)) = (
-            entity.arg(1).and_then(Arg::as_ref),
-            entity.arg(2).and_then(Arg::as_ref),
-        ) else {
-            continue;
-        };
-        let (Some(start), Some(end)) = (vertex(&mut brep, start_id), vertex(&mut brep, end_id))
-        else {
-            continue;
-        };
+    /// An `EDGE_CURVE`, with its curve oriented the way the edge runs.
+    ///
+    /// `same_sense` says whether the edge runs the way its curve is parametrised.
+    /// The model has no field for it, so it is built into the curve instead: a
+    /// circle that the edge runs against has its axis reversed, so that going from
+    /// the start vertex to the end vertex is always counter-clockwise about the
+    /// stored axis, and a spline that the edge runs against is reversed.
+    fn edge(&mut self, id: u64) -> Option<u32> {
+        if let Some(e) = self.edge_of.get(&id) {
+            return *e;
+        }
+        let made = self.make_edge(id);
+        self.edge_of.insert(id, made);
+        made
+    }
 
+    fn make_edge(&mut self, id: u64) -> Option<u32> {
+        let file = self.file;
+        let entity = file.expect(id, "EDGE_CURVE")?;
+        let start_id = entity.arg(1).and_then(Arg::as_ref)?;
+        let end_id = entity.arg(2).and_then(Arg::as_ref)?;
+        let start = self.vertex(start_id)?;
+        let end = self.vertex(end_id)?;
+        let same_sense = !matches!(entity.arg(4), Some(Arg::Enum(e)) if e == "F");
+        let ends = (
+            self.brep.vertices[start as usize],
+            self.brep.vertices[end as usize],
+        );
         let curve = entity
             .arg(3)
             .and_then(Arg::as_ref)
-            .and_then(|c| read_curve(file, c));
+            .and_then(|c| read_curve(file, c, ends, same_sense, 0));
         let curve_index = curve.map(|c| {
-            brep.curves.push(c);
-            (brep.curves.len() - 1) as u32
+            self.brep.curves.push(c);
+            (self.brep.curves.len() - 1) as u32
         });
-
-        brep.edges.push(BrepEdge {
+        self.brep.edges.push(BrepEdge {
             start,
             end,
             curve: curve_index,
         });
-        edge_of.insert(entity.id, (brep.edges.len() - 1) as u32);
+        Some((self.brep.edges.len() - 1) as u32)
     }
 
-    // Loops, from oriented edge chains.
-    for entity in file.of_kind("EDGE_LOOP") {
+    /// The loop of an `EDGE_LOOP`, optionally run backwards.
+    fn edge_loop(&mut self, id: u64, backwards: bool) -> Option<u32> {
+        if let Some(l) = self.loop_of.get(&(id, backwards)) {
+            return *l;
+        }
+        let made = self.make_loop(id, backwards);
+        self.loop_of.insert((id, backwards), made);
+        made
+    }
+
+    fn make_loop(&mut self, id: u64, backwards: bool) -> Option<u32> {
+        let file = self.file;
+        let entity = file.expect(id, "EDGE_LOOP")?;
         let mut uses = Vec::new();
         for oriented_id in entity.arg(1).map(Arg::refs).unwrap_or_default() {
             let Some(oriented) = file.expect(oriented_id, "ORIENTED_EDGE") else {
@@ -745,102 +852,143 @@ fn read_brep(file: &StepFile, name: String) -> Brep<f64> {
             let Some(edge_id) = oriented.arg(3).and_then(Arg::as_ref) else {
                 continue;
             };
-            let Some(edge) = edge_of.get(&edge_id) else {
+            let Some(edge) = self.edge(edge_id) else {
                 continue;
             };
             let reversed = matches!(oriented.arg(4), Some(Arg::Enum(e)) if e == "F");
-            uses.push(EdgeUse {
-                edge: *edge,
-                reversed,
-            });
+            uses.push(EdgeUse { edge, reversed });
         }
         if uses.is_empty() {
-            continue;
+            return None;
         }
-        brep.loops.push(Loop { edges: uses });
-        loop_of.insert(entity.id, (brep.loops.len() - 1) as u32);
+        if backwards {
+            uses.reverse();
+            for u in &mut uses {
+                u.reversed = !u.reversed;
+            }
+        }
+        self.brep.loops.push(Loop { edges: uses });
+        Some((self.brep.loops.len() - 1) as u32)
     }
 
-    // Faces, with their surfaces.
-    for entity in file.of_kind("ADVANCED_FACE") {
+    fn surface(&mut self, id: u64) -> Option<u32> {
+        if let Some(s) = self.surface_of.get(&id) {
+            return *s;
+        }
+        let made = read_surface(self.file, id).map(|s| {
+            self.brep.surfaces.push(s);
+            (self.brep.surfaces.len() - 1) as u32
+        });
+        self.surface_of.insert(id, made);
+        made
+    }
+
+    /// An `ADVANCED_FACE` (or `FACE_SURFACE`): `(name, bounds, geometry, same_sense)`.
+    ///
+    /// Each bound's orientation flag says whether its loop runs counter-clockwise
+    /// as seen from outside the face (T) or the other way (F). When every bound
+    /// states it, loops are stored in the outside-counter-clockwise direction and
+    /// the face is marked `loops_oriented`; otherwise they are left as written and
+    /// the tessellator infers which side the face is on.
+    fn face(&mut self, id: u64) {
+        if self.face_of.contains_key(&id) {
+            return;
+        }
+        let file = self.file;
+        let Some(entity) = file.get(id) else { return };
         let Some(surface_id) = entity.arg(2).and_then(Arg::as_ref) else {
-            continue;
+            return;
         };
-        let surface_index = match surface_of.get(&surface_id) {
-            Some(i) => *i,
-            None => {
-                let Some(surface) = read_surface(file, surface_id) else {
-                    continue;
-                };
-                brep.surfaces.push(surface);
-                let index = (brep.surfaces.len() - 1) as u32;
-                surface_of.insert(surface_id, index);
-                index
-            }
+        let Some(surface) = self.surface(surface_id) else {
+            return;
         };
 
+        let bounds: Vec<&Entity> = entity
+            .arg(1)
+            .map(Arg::refs)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|b| file.get(*b))
+            .collect();
+        let flag = |bound: &Entity| match bound.arg(2) {
+            Some(Arg::Enum(e)) if e == "T" => Some(true),
+            Some(Arg::Enum(e)) if e == "F" => Some(false),
+            _ => None,
+        };
+        let oriented = !bounds.is_empty() && bounds.iter().all(|b| flag(b).is_some());
+
         let mut loops = Vec::new();
-        for bound_id in entity.arg(1).map(Arg::refs).unwrap_or_default() {
-            let Some(bound) = file.get(bound_id) else {
+        for bound in &bounds {
+            let Some(loop_id) = bound.arg(1).and_then(Arg::as_ref) else {
+                continue;
+            };
+            let backwards = oriented && flag(bound) == Some(false);
+            let Some(index) = self.edge_loop(loop_id, backwards) else {
                 continue;
             };
             // FACE_OUTER_BOUND is the outer loop and must come first; the
             // ordering is what distinguishes a face from its own complement.
-            let outer = bound.kind == "FACE_OUTER_BOUND";
-            if let Some(index) = bound
-                .arg(1)
-                .and_then(Arg::as_ref)
-                .and_then(|l| loop_of.get(&l))
-            {
-                if outer {
-                    loops.insert(0, *index);
-                } else {
-                    loops.push(*index);
-                }
+            if bound.kind == "FACE_OUTER_BOUND" {
+                loops.insert(0, index);
+            } else {
+                loops.push(index);
             }
         }
         if loops.is_empty() {
-            continue;
+            return;
         }
 
-        brep.faces.push(Face {
-            surface: surface_index,
+        self.brep.faces.push(Face {
+            surface,
             loops,
             reversed: matches!(entity.arg(3), Some(Arg::Enum(e)) if e == "F"),
+            loops_oriented: oriented,
         });
-        face_of.insert(entity.id, (brep.faces.len() - 1) as u32);
+        self.face_of.insert(id, (self.brep.faces.len() - 1) as u32);
     }
-
-    // Shells and solids.
-    for kind in ["CLOSED_SHELL", "OPEN_SHELL"] {
-        for entity in file.of_kind(kind) {
-            let faces: Vec<u32> = entity
-                .arg(1)
-                .map(Arg::refs)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(|f| face_of.get(f).copied())
-                .collect();
-            if faces.is_empty() {
-                continue;
-            }
-            brep.shells.push(Shell {
-                faces,
-                closed: kind == "CLOSED_SHELL",
-            });
-            if kind == "CLOSED_SHELL" {
-                brep.solids.push(Solid {
-                    outer_shell: (brep.shells.len() - 1) as u32,
-                    voids: Vec::new(),
-                });
-            }
-        }
-    }
-
-    brep
 }
 
-fn read_curve(file: &StepFile, id: u64) -> Option<Curve<f64>> {
+/// An origin and the x, y, z directions of a coordinate frame.
+type Frame = (Vec3<f64>, Vec3<f64>, Vec3<f64>, Vec3<f64>);
+
+/// The frame of an `AXIS2_PLACEMENT_3D`.
+fn axis_frame(file: &StepFile, id: u64) -> Option<Frame> {
+    let entity = file.expect(id, "AXIS2_PLACEMENT_3D")?;
+    let origin = entity
+        .arg(1)
+        .and_then(Arg::as_ref)
+        .and_then(|r| file.point(r))?;
+    let z = entity
+        .arg(2)
+        .and_then(Arg::as_ref)
+        .and_then(|r| file.direction(r))
+        .unwrap_or(Vec3::unit_z())
+        .normalize_or(Vec3::unit_z());
+    let reference = entity
+        .arg(3)
+        .and_then(Arg::as_ref)
+        .and_then(|r| file.direction(r));
+    let x = match reference {
+        Some(r) => (r - z * r.dot(z)).normalize_or(z.any_perpendicular()),
+        None => z.any_perpendicular(),
+    };
+    let y = z.cross(x);
+    Some((origin, x, y, z))
+}
+
+/// A curve for an edge running from `ends.0` to `ends.1`, `same_sense` with the
+/// curve's own parametrisation or against it. `None` for a curve kind this reader
+/// does not know, which leaves the edge as a straight chord.
+fn read_curve(
+    file: &StepFile,
+    id: u64,
+    ends: (Vec3<f64>, Vec3<f64>),
+    same_sense: bool,
+    depth: usize,
+) -> Option<Curve<f64>> {
+    if depth > 4 {
+        return None;
+    }
     let entity = file.get(id)?;
     match entity.kind.as_str() {
         "LINE" => {
@@ -858,26 +1006,333 @@ fn read_curve(file: &StepFile, id: u64) -> Option<Curve<f64>> {
                 .and_then(Arg::as_ref)
                 .and_then(|r| file.direction(r))
                 .unwrap_or(Vec3::unit_x());
+            let direction = if same_sense { direction } else { -direction };
             Some(Curve::Line {
                 start: origin,
                 end: origin + direction,
             })
         }
         "CIRCLE" => {
-            let (centre, axis) = entity
+            let (centre, _x, _y, axis) = entity
                 .arg(1)
                 .and_then(Arg::as_ref)
-                .and_then(|r| file.placement(r))?;
+                .and_then(|r| axis_frame(file, r))?;
             let radius = entity.arg(2).and_then(Arg::as_number)?;
-            Some(Curve::Circle {
-                centre,
-                axis,
-                radius,
-                range: (0.0, std::f64::consts::TAU),
-            })
+            Some(circle_arc(centre, axis, radius, ends, same_sense))
         }
-        _ => None,
+        "ELLIPSE" => {
+            let (centre, x, y, _z) = entity
+                .arg(1)
+                .and_then(Arg::as_ref)
+                .and_then(|r| axis_frame(file, r))?;
+            let a = entity.arg(2).and_then(Arg::as_number)?;
+            let b = entity.arg(3).and_then(Arg::as_number)?;
+            ellipse_arc(centre, x, y, a, b, ends, same_sense).map(Curve::Nurbs)
+        }
+        // A curve lying on a surface carries its 3-D curve in its second argument.
+        "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE" | "BOUNDED_SURFACE_CURVE" => {
+            let inner = entity.arg(1).and_then(Arg::as_ref)?;
+            read_curve(file, inner, ends, same_sense, depth + 1)
+        }
+        // `TRIMMED_CURVE(name, basis, trim_1, trim_2, sense_agreement, ...)`: the
+        // vertices already trim it; the sense agreement composes with the edge's.
+        "TRIMMED_CURVE" => {
+            let basis = entity.arg(1).and_then(Arg::as_ref)?;
+            let agrees = !matches!(entity.arg(4), Some(Arg::Enum(e)) if e == "F");
+            read_curve(file, basis, ends, same_sense == agrees, depth + 1)
+        }
+        _ => {
+            let mut c = read_bspline_curve(file, entity)?;
+            if !same_sense {
+                reverse_curve(&mut c);
+            }
+            Some(Curve::Nurbs(c))
+        }
     }
+}
+
+/// A circular arc from `ends.0` to `ends.1`, counter-clockwise about the returned
+/// axis, which is the circle's own when the edge runs with it and reversed when it
+/// runs against it. `range` is the arc's start and end angle in the frame
+/// `Curve::tessellate` uses (`any_perpendicular` of the axis), so the curve
+/// tessellates to just the arc. A full circle spans a whole turn.
+fn circle_arc(
+    centre: Vec3<f64>,
+    axis: Vec3<f64>,
+    radius: f64,
+    ends: (Vec3<f64>, Vec3<f64>),
+    same_sense: bool,
+) -> Curve<f64> {
+    let n = axis.normalize_or(Vec3::unit_z());
+    let n = if same_sense { n } else { -n };
+    let u = n.any_perpendicular();
+    let v = n.cross(u);
+    let angle = |p: Vec3<f64>| {
+        let d = p - centre;
+        d.dot(v).atan2(d.dot(u))
+    };
+    let a0 = angle(ends.0);
+    let full = (ends.1 - ends.0).length() <= 1e-9 * radius.abs().max(1e-12);
+    let sweep = if full {
+        std::f64::consts::TAU
+    } else {
+        (angle(ends.1) - a0).rem_euclid(std::f64::consts::TAU)
+    };
+    Curve::Circle {
+        centre,
+        axis: n,
+        radius,
+        range: (a0, a0 + sweep),
+    }
+}
+
+/// An elliptical arc as a rational quadratic NURBS, from `ends.0` to `ends.1`.
+/// The model has no ellipse, and this one is exact.
+fn ellipse_arc(
+    centre: Vec3<f64>,
+    x: Vec3<f64>,
+    y: Vec3<f64>,
+    a: f64,
+    b: f64,
+    ends: (Vec3<f64>, Vec3<f64>),
+    same_sense: bool,
+) -> Option<NurbsCurve<f64>> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    if !(a.is_finite() && b.is_finite()) || a <= 0.0 || b <= 0.0 {
+        return None;
+    }
+    let y = if same_sense { y } else { -y };
+    let point = |t: f64, k: f64| centre + (x * (a * t.cos()) + y * (b * t.sin())) * k;
+    let angle = |p: Vec3<f64>| {
+        let d = p - centre;
+        (d.dot(y) / b).atan2(d.dot(x) / a)
+    };
+    let t0 = angle(ends.0);
+    let full = (ends.1 - ends.0).length() <= 1e-9 * a.max(b);
+    let sweep = if full {
+        TAU
+    } else {
+        (angle(ends.1) - t0).rem_euclid(TAU)
+    };
+    let arcs = ((sweep / FRAC_PI_2).ceil() as usize).clamp(1, 4);
+    let step = sweep / arcs as f64;
+    let w = (step / 2.0).cos();
+    let mut points = vec![point(t0, 1.0)];
+    let mut weights = vec![1.0];
+    for i in 0..arcs {
+        let t = t0 + step * i as f64;
+        points.push(point(t + step / 2.0, 1.0 / w));
+        weights.push(w);
+        points.push(point(t + step, 1.0));
+        weights.push(1.0);
+    }
+    // Pin the ends to the vertices so a sampled arc meets its neighbours exactly.
+    if !full {
+        points[0] = ends.0;
+        let last = points.len() - 1;
+        points[last] = ends.1;
+    }
+    let mut knots = vec![0.0; 3];
+    for i in 1..arcs {
+        knots.extend([i as f64, i as f64]);
+    }
+    knots.extend(vec![arcs as f64; 3]);
+    NurbsCurve::new(2, points, weights, KnotVector { values: knots }).ok()
+}
+
+/// Run a curve the other way.
+fn reverse_curve(c: &mut NurbsCurve<f64>) {
+    c.control_points.reverse();
+    c.weights.reverse();
+    let (lo, hi) = (
+        c.knots.values.first().copied().unwrap_or(0.0),
+        c.knots.values.last().copied().unwrap_or(0.0),
+    );
+    c.knots.values = c.knots.values.iter().rev().map(|k| lo + hi - k).collect();
+}
+
+/// The numbers of a list argument.
+fn numbers(arg: Option<&Arg>) -> Vec<f64> {
+    arg.and_then(Arg::as_list)
+        .map(|l| l.iter().filter_map(Arg::as_number).collect())
+        .unwrap_or_default()
+}
+
+/// The highest spline degree read. CAD systems stay far below it; the cap keeps a
+/// declared degree from sizing a knot vector before validation can reject it.
+const MAX_SPLINE_DEGREE: usize = 32;
+
+/// Whether `degree` is one a spline with `count` control points can have.
+fn degree_fits(degree: usize, count: usize) -> bool {
+    (1..=MAX_SPLINE_DEGREE).contains(&degree) && degree < count
+}
+
+/// A knot vector from multiplicities and distinct knots, which must expand to
+/// exactly `expected` knots. The total is checked before anything is allocated.
+fn expand_knots(mults: &[f64], knots: &[f64], expected: usize) -> Option<Vec<f64>> {
+    if mults.len() != knots.len() || mults.iter().any(|m| !(0.0..=64.0).contains(m)) {
+        return None;
+    }
+    let total: usize = mults.iter().map(|m| *m as usize).sum();
+    if total != expected {
+        return None;
+    }
+    let mut out = Vec::with_capacity(total);
+    for (m, k) in mults.iter().zip(knots) {
+        out.extend(std::iter::repeat_n(*k, *m as usize));
+    }
+    Some(out)
+}
+
+/// The knots of a B-spline: given, or the uniform one its type name implies.
+/// `None` when the degree does not fit the control points.
+fn spline_knots(
+    sub: &str,
+    extra: &[Arg],
+    offset: usize,
+    count: usize,
+    degree: usize,
+) -> Option<Vec<f64>> {
+    if !degree_fits(degree, count) {
+        return None;
+    }
+    if sub.ends_with("WITH_KNOTS") {
+        let mults = numbers(extra.get(offset));
+        let knots = numbers(extra.get(offset + 1));
+        expand_knots(&mults, &knots, count + degree + 1)
+    } else if sub.starts_with("UNIFORM") {
+        Some((0..count + degree + 1).map(|i| i as f64).collect())
+    } else {
+        // Bezier and quasi-uniform splines are clamped and evenly spaced.
+        Some(KnotVector::<f64>::clamped_uniform(count, degree).values)
+    }
+}
+
+/// The part of a B-spline entity named `kind`, with the arguments after its name:
+/// the entity's own arguments when it is a simple instance of a type that carries
+/// all of them, or the matching part of a complex instance.
+fn spline_sub<'a>(e: &'a Entity, kinds: &[&'a str]) -> Option<(&'a str, &'a [Arg])> {
+    for k in kinds {
+        if let Some(args) = e.part(k) {
+            return Some((k, args));
+        }
+    }
+    None
+}
+
+const CURVE_SUBS: [&str; 4] = [
+    "B_SPLINE_CURVE_WITH_KNOTS",
+    "BEZIER_CURVE",
+    "QUASI_UNIFORM_CURVE",
+    "UNIFORM_CURVE",
+];
+const SURFACE_SUBS: [&str; 4] = [
+    "B_SPLINE_SURFACE_WITH_KNOTS",
+    "BEZIER_SURFACE",
+    "QUASI_UNIFORM_SURFACE",
+    "UNIFORM_SURFACE",
+];
+
+/// A `B_SPLINE_CURVE_WITH_KNOTS` (or Bezier, uniform or quasi-uniform spline),
+/// rational when the entity is a complex instance that includes
+/// `RATIONAL_B_SPLINE_CURVE`.
+fn read_bspline_curve(file: &StepFile, e: &Entity) -> Option<NurbsCurve<f64>> {
+    let (sub, extra) = spline_sub(e, &CURVE_SUBS)?;
+    // Simple: (name, degree, points, form, closed, self_intersect, <knots>).
+    // Complex: B_SPLINE_CURVE(degree, points, form, closed, self) plus the subtype
+    // part, which carries only its own arguments.
+    let (base, extra): (&[Arg], &[Arg]) = if e.parts.is_empty() {
+        (e.args.get(1..6)?, e.args.get(6..)?)
+    } else {
+        (e.part("B_SPLINE_CURVE")?, extra)
+    };
+    let degree = base.first()?.as_number()? as usize;
+    let refs = base.get(1)?.refs();
+    if refs.is_empty() || refs.len() > 1_000_000 {
+        return None;
+    }
+    let points: Vec<Vec3<f64>> = refs.iter().map(|r| file.point(*r)).collect::<Option<_>>()?;
+    let knots = spline_knots(sub, extra, 0, points.len(), degree)?;
+    let weights = match e.part("RATIONAL_B_SPLINE_CURVE") {
+        Some(args) => numbers(args.first()),
+        None => vec![1.0; points.len()],
+    };
+    NurbsCurve::new(degree, points, weights, KnotVector::new(knots).ok()?).ok()
+}
+
+/// A `B_SPLINE_SURFACE_WITH_KNOTS` (or Bezier, uniform or quasi-uniform patch),
+/// rational when the entity is a complex instance that includes
+/// `RATIONAL_B_SPLINE_SURFACE`.
+fn read_bspline_surface(file: &StepFile, e: &Entity) -> Option<NurbsSurface<f64>> {
+    let (sub, extra) = spline_sub(e, &SURFACE_SUBS)?;
+    // Simple: (name, u_degree, v_degree, points, form, u_closed, v_closed, self, <knots>).
+    let (base, extra): (&[Arg], &[Arg]) = if e.parts.is_empty() {
+        (e.args.get(1..8)?, e.args.get(8..)?)
+    } else {
+        (e.part("B_SPLINE_SURFACE")?, extra)
+    };
+    let degree_u = base.first()?.as_number()? as usize;
+    let degree_v = base.get(1)?.as_number()? as usize;
+    let rows = base.get(2)?.as_list()?;
+    let count_u = rows.len();
+    let count_v = rows.first()?.as_list()?.len();
+    if count_u == 0 || count_v == 0 || count_u.saturating_mul(count_v) > 1_000_000 {
+        return None;
+    }
+    let mut points = Vec::with_capacity(count_u * count_v);
+    for row in rows {
+        let row = row.refs();
+        if row.len() != count_v {
+            return None;
+        }
+        for r in row {
+            points.push(file.point(r)?);
+        }
+    }
+    // WITH_KNOTS lists `u_multiplicities, v_multiplicities, u_knots, v_knots`.
+    if !degree_fits(degree_u, count_u) || !degree_fits(degree_v, count_v) {
+        return None;
+    }
+    let (knots_u, knots_v) = if sub.ends_with("WITH_KNOTS") {
+        (
+            expand_knots(
+                &numbers(extra.first()),
+                &numbers(extra.get(2)),
+                count_u + degree_u + 1,
+            )?,
+            expand_knots(
+                &numbers(extra.get(1)),
+                &numbers(extra.get(3)),
+                count_v + degree_v + 1,
+            )?,
+        )
+    } else {
+        (
+            spline_knots(sub, extra, 0, count_u, degree_u)?,
+            spline_knots(sub, extra, 0, count_v, degree_v)?,
+        )
+    };
+    let weights = match e.part("RATIONAL_B_SPLINE_SURFACE") {
+        Some(args) => {
+            let rows = args.first()?.as_list()?;
+            rows.iter()
+                .flat_map(|r| numbers(Some(r)))
+                .collect::<Vec<_>>()
+        }
+        None => vec![1.0; points.len()],
+    };
+    let surface = NurbsSurface {
+        degree_u,
+        degree_v,
+        control_points: points,
+        weights,
+        count_u,
+        count_v,
+        knots_u: KnotVector::new(knots_u).ok()?,
+        knots_v: KnotVector::new(knots_v).ok()?,
+    };
+    surface.validate().ok()?;
+    Some(surface)
 }
 
 fn read_surface(file: &StepFile, id: u64) -> Option<Surface<f64>> {
@@ -934,8 +1389,590 @@ fn read_surface(file: &StepFile, id: u64) -> Option<Surface<f64>> {
                 minor_radius: entity.arg(3).and_then(Arg::as_number)?,
             })
         }
-        _ => None,
+        _ => read_bspline_surface(file, entity).map(Surface::Nurbs),
     }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Assemblies
+// ------------------------------------------------------------------------------------------------
+
+/// A rigid placement: a rotation (given by rows) and a translation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Placement {
+    r: [[f64; 3]; 3],
+    t: [f64; 3],
+}
+
+impl Placement {
+    fn identity() -> Self {
+        Self {
+            r: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            t: [0.0; 3],
+        }
+    }
+
+    /// The placement that takes the axes of `frame` to the global ones: its columns
+    /// are the frame's directions.
+    fn from_frame(frame: Frame) -> Self {
+        let (o, x, y, z) = frame;
+        let col = |v: Vec3<f64>| [v.x(), v.y(), v.z()];
+        let (cx, cy, cz) = (col(x), col(y), col(z));
+        let r = std::array::from_fn(|i| [cx[i], cy[i], cz[i]]);
+        Self { r, t: col(o) }
+    }
+
+    /// `self` applied after `inner`.
+    fn after(&self, inner: &Self) -> Self {
+        let r = std::array::from_fn(|i| {
+            std::array::from_fn(|j| (0..3).map(|k| self.r[i][k] * inner.r[k][j]).sum())
+        });
+        let t = std::array::from_fn(|i| {
+            self.t[i] + (0..3).map(|k| self.r[i][k] * inner.t[k]).sum::<f64>()
+        });
+        Self { r, t }
+    }
+
+    /// The inverse, taking the rotation to be orthonormal, as an axis placement's is.
+    fn inverse(&self) -> Self {
+        let r: [[f64; 3]; 3] = std::array::from_fn(|i| std::array::from_fn(|j| self.r[j][i]));
+        let t = std::array::from_fn(|i| -(0..3).map(|k| r[i][k] * self.t[k]).sum::<f64>());
+        Self { r, t }
+    }
+
+    fn to_transform(self) -> iron_core::Transform<f64> {
+        use iron_core::{Mat3, Mat4};
+        let col = |j: usize| Vec3::new(self.r[0][j], self.r[1][j], self.r[2][j]);
+        let linear = Mat3::from_columns(col(0), col(1), col(2));
+        iron_core::Transform::from_mat4(&Mat4::from_linear_translation(
+            linear,
+            Vec3::new(self.t[0], self.t[1], self.t[2]),
+        ))
+    }
+}
+
+/// What a node of the product structure is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    /// A `PRODUCT_DEFINITION`.
+    Product(u64),
+    /// A shape representation that no product owns, reached through a `MAPPED_ITEM`.
+    Shape(u64),
+}
+
+#[derive(Debug, Clone)]
+struct Child {
+    part: Part,
+    name: String,
+    /// The `NEXT_ASSEMBLY_USAGE_OCCURRENCE` it came from, if it did.
+    usage: Option<u64>,
+    /// Child coordinates to parent coordinates.
+    place: Placement,
+}
+
+/// The product structure of a STEP file.
+struct ProductStructure<'a> {
+    file: &'a StepFile,
+    /// Shape representations of each product definition.
+    shapes: BTreeMap<u64, Vec<u64>>,
+    owner: BTreeMap<u64, u64>,
+    /// Representations related without a transformation: the same shape.
+    same: BTreeMap<u64, Vec<u64>>,
+    usages: BTreeMap<u64, Vec<Child>>,
+    used: std::collections::BTreeSet<u64>,
+}
+
+/// One node to create: a placed product with the solids it carries itself.
+struct PlannedNode {
+    name: String,
+    place: Placement,
+    parent: Option<usize>,
+    /// Index into [`Plan::shapes`], when the product carries solids.
+    shape: Option<usize>,
+}
+
+/// The product tree to create. Each distinct set of solids is listed once, however
+/// many nodes place it, so a heavily instanced part costs one entry.
+#[derive(Default)]
+struct Plan {
+    nodes: Vec<PlannedNode>,
+    shapes: Vec<Vec<u64>>,
+    /// Whether the node or depth cap cut part of the tree off.
+    truncated: bool,
+    /// Whether a product was found inside itself, and that use skipped.
+    cyclic: bool,
+}
+
+/// What [`ProductStructure::plan_node`] works out once per part.
+#[derive(Default)]
+struct PlanMemo {
+    parts: BTreeMap<Part, (Option<usize>, std::rc::Rc<[Child]>)>,
+    shape_index: BTreeMap<Vec<u64>, usize>,
+}
+
+const MAX_ASSEMBLY_NODES: usize = 100_000;
+const MAX_ASSEMBLY_DEPTH: usize = 64;
+
+impl<'a> ProductStructure<'a> {
+    fn scan(file: &'a StepFile) -> Self {
+        let mut s = Self {
+            file,
+            shapes: BTreeMap::new(),
+            owner: BTreeMap::new(),
+            same: BTreeMap::new(),
+            usages: BTreeMap::new(),
+            used: Default::default(),
+        };
+        for e in file.entities.values() {
+            match e.kind.as_str() {
+                // SHAPE_DEFINITION_REPRESENTATION(definition, used_representation)
+                "SHAPE_DEFINITION_REPRESENTATION" => {
+                    let (Some(def), Some(rep)) = (
+                        e.arg(0).and_then(Arg::as_ref),
+                        e.arg(1).and_then(Arg::as_ref),
+                    ) else {
+                        continue;
+                    };
+                    // PRODUCT_DEFINITION_SHAPE(name, description, definition)
+                    let pd = file
+                        .get(def)
+                        .and_then(|d| d.arg(2))
+                        .and_then(Arg::as_ref)
+                        .filter(|p| file.expect(*p, "PRODUCT_DEFINITION").is_some());
+                    if let Some(pd) = pd {
+                        s.shapes.entry(pd).or_default().push(rep);
+                        s.owner.entry(rep).or_insert(pd);
+                    }
+                }
+                "NEXT_ASSEMBLY_USAGE_OCCURRENCE" => {
+                    let (Some(parent), Some(child)) = (
+                        e.arg(3).and_then(Arg::as_ref),
+                        e.arg(4).and_then(Arg::as_ref),
+                    ) else {
+                        continue;
+                    };
+                    s.usages.entry(parent).or_default().push(Child {
+                        part: Part::Product(child),
+                        name: e.arg(1).and_then(Arg::as_text).unwrap_or("").to_string(),
+                        usage: Some(e.id),
+                        place: Placement::identity(),
+                    });
+                    s.used.insert(child);
+                }
+                _ => {}
+            }
+        }
+        // Representations related by a plain relationship are the same shape.
+        for e in file.entities.values() {
+            if let Some((a, b, None)) = relationship(e) {
+                s.same.entry(a).or_default().push(b);
+                s.same.entry(b).or_default().push(a);
+            }
+        }
+        // Where each usage sits in `usages`, so placements are found by lookup.
+        let mut usage_at: BTreeMap<u64, (u64, usize)> = BTreeMap::new();
+        for (parent, list) in &s.usages {
+            for (i, c) in list.iter().enumerate() {
+                if let Some(u) = c.usage {
+                    usage_at.entry(u).or_insert((*parent, i));
+                }
+            }
+        }
+        // Each usage's placement, from the context-dependent representation.
+        for e in file.of_kind("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION") {
+            let (Some(rel), Some(pds)) = (
+                e.arg(0).and_then(Arg::as_ref).and_then(|r| file.get(r)),
+                e.arg(1).and_then(Arg::as_ref).and_then(|r| file.get(r)),
+            ) else {
+                continue;
+            };
+            let Some(usage) = pds.arg(2).and_then(Arg::as_ref) else {
+                continue;
+            };
+            let Some((rep_1, rep_2, Some(operator))) = relationship(rel) else {
+                continue;
+            };
+            let Some(t12) = item_transform(file, operator) else {
+                continue;
+            };
+            // The transformation takes `rep_1` coordinates to `rep_2` coordinates.
+            // Which of them is the component is read from the usage itself.
+            let Some(&(parent, index)) = usage_at.get(&usage) else {
+                continue;
+            };
+            let child_reps = match s.usages[&parent][index].part {
+                Part::Product(pd) => s.reps_of(pd),
+                Part::Shape(_) => Vec::new(),
+            };
+            let place = if child_reps.contains(&rep_2) && !child_reps.contains(&rep_1) {
+                t12.inverse()
+            } else {
+                t12
+            };
+            if let Some(c) = s.usages.get_mut(&parent).and_then(|l| l.get_mut(index)) {
+                c.place = place;
+            }
+        }
+        s
+    }
+
+    /// The representations of a product definition, and those that are the same shape.
+    fn reps_of(&self, pd: u64) -> Vec<u64> {
+        let mut out: Vec<u64> = Vec::new();
+        let mut stack: Vec<u64> = self.shapes.get(&pd).cloned().unwrap_or_default();
+        while let Some(r) = stack.pop() {
+            if out.contains(&r) || out.len() > 64 {
+                continue;
+            }
+            out.push(r);
+            stack.extend(self.same.get(&r).into_iter().flatten().copied());
+        }
+        out
+    }
+
+    fn reps_of_part(&self, part: Part) -> Vec<u64> {
+        match part {
+            Part::Product(pd) => self.reps_of(pd),
+            Part::Shape(rep) => vec![rep],
+        }
+    }
+
+    /// The solids a representation holds directly.
+    fn solids_of(&self, reps: &[u64]) -> Vec<u64> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for rep in reps {
+            let items = self
+                .file
+                .get(*rep)
+                .and_then(|r| r.arg(1))
+                .map(Arg::refs)
+                .unwrap_or_default();
+            for item in items {
+                if let Some(e) = self.file.get(item)
+                    && matches!(
+                        e.kind.as_str(),
+                        "MANIFOLD_SOLID_BREP" | "BREP_WITH_VOIDS" | "SHELL_BASED_SURFACE_MODEL"
+                    )
+                    && seen.insert(item)
+                {
+                    out.push(item);
+                }
+            }
+        }
+        out
+    }
+
+    /// The instances a representation makes through `MAPPED_ITEM`s.
+    fn mapped_children(&self, reps: &[u64]) -> Vec<Child> {
+        let file = self.file;
+        let mut out = Vec::new();
+        for rep in reps {
+            let items = file
+                .get(*rep)
+                .and_then(|r| r.arg(1))
+                .map(Arg::refs)
+                .unwrap_or_default();
+            for item in items {
+                let Some(e) = file.expect(item, "MAPPED_ITEM") else {
+                    continue;
+                };
+                // MAPPED_ITEM(name, mapping_source, mapping_target);
+                // REPRESENTATION_MAP(mapping_origin, mapped_representation).
+                let Some(map) = e
+                    .arg(1)
+                    .and_then(Arg::as_ref)
+                    .and_then(|m| file.expect(m, "REPRESENTATION_MAP"))
+                else {
+                    continue;
+                };
+                let (Some(origin), Some(mapped)) = (
+                    map.arg(0)
+                        .and_then(Arg::as_ref)
+                        .and_then(|o| axis_frame(file, o)),
+                    map.arg(1).and_then(Arg::as_ref),
+                ) else {
+                    continue;
+                };
+                let Some(target) = e
+                    .arg(2)
+                    .and_then(Arg::as_ref)
+                    .and_then(|t| axis_frame(file, t))
+                else {
+                    continue;
+                };
+                let place =
+                    Placement::from_frame(target).after(&Placement::from_frame(origin).inverse());
+                let part = match self.owner.get(&mapped) {
+                    Some(pd) => Part::Product(*pd),
+                    None => Part::Shape(mapped),
+                };
+                out.push(Child {
+                    part,
+                    name: e.name().to_string(),
+                    usage: None,
+                    place,
+                });
+            }
+        }
+        out
+    }
+
+    /// The name of a product definition: its product's.
+    fn product_name(&self, pd: u64) -> Option<String> {
+        let file = self.file;
+        let formation = file.get(pd)?.arg(2)?.as_ref()?;
+        let product = file.get(formation)?.arg(2)?.as_ref()?;
+        let e = file.expect(product, "PRODUCT")?;
+        let name = e
+            .arg(1)
+            .and_then(Arg::as_text)
+            .filter(|n| !n.is_empty())
+            .or_else(|| e.arg(0).and_then(Arg::as_text))?;
+        Some(name.to_string())
+    }
+
+    /// The nodes of the product tree, parents before children. `None` when the file
+    /// has no assembly structure, or no solid in it.
+    fn plan(&self) -> Option<Plan> {
+        let roots: Vec<u64> = self
+            .shapes
+            .keys()
+            .chain(self.usages.keys())
+            .copied()
+            .filter(|pd| !self.used.contains(pd))
+            .collect::<std::collections::BTreeSet<u64>>()
+            .into_iter()
+            .collect();
+        let mut plan = Plan::default();
+        let mut memo = PlanMemo::default();
+        for root in roots {
+            let name = self.product_name(root).unwrap_or_else(|| "assembly".into());
+            self.plan_node(
+                Part::Product(root),
+                name,
+                Placement::identity(),
+                None,
+                &mut Vec::new(),
+                &mut plan,
+                &mut memo,
+            );
+        }
+        let has_structure = plan.nodes.iter().any(|n| n.parent.is_some());
+        let has_solids = plan.nodes.iter().any(|n| n.shape.is_some());
+        (has_structure && has_solids).then_some(plan)
+    }
+
+    /// The shape and the children of a part, worked out on its first visit.
+    fn part_info(
+        &self,
+        part: Part,
+        memo: &mut PlanMemo,
+        shapes: &mut Vec<Vec<u64>>,
+    ) -> (Option<usize>, std::rc::Rc<[Child]>) {
+        if let Some((shape, children)) = memo.parts.get(&part) {
+            return (*shape, children.clone());
+        }
+        let reps = self.reps_of_part(part);
+        let solids = self.solids_of(&reps);
+        let shape = (!solids.is_empty()).then(|| match memo.shape_index.get(&solids) {
+            Some(i) => *i,
+            None => {
+                memo.shape_index.insert(solids.clone(), shapes.len());
+                shapes.push(solids);
+                shapes.len() - 1
+            }
+        });
+        // Usages say where components go; mapped items only when there are none.
+        let mut children: Vec<Child> = match part {
+            Part::Product(pd) => self.usages.get(&pd).cloned().unwrap_or_default(),
+            Part::Shape(_) => Vec::new(),
+        };
+        if children.is_empty() {
+            children = self.mapped_children(&reps);
+        }
+        let children: std::rc::Rc<[Child]> = children.into();
+        memo.parts.insert(part, (shape, children.clone()));
+        (shape, children)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn plan_node(
+        &self,
+        part: Part,
+        name: String,
+        place: Placement,
+        parent: Option<usize>,
+        path: &mut Vec<Part>,
+        plan: &mut Plan,
+        memo: &mut PlanMemo,
+    ) {
+        if path.contains(&part) {
+            plan.cyclic = true;
+            return;
+        }
+        if path.len() >= MAX_ASSEMBLY_DEPTH || plan.nodes.len() >= MAX_ASSEMBLY_NODES {
+            plan.truncated = true;
+            return;
+        }
+        let (shape, children) = self.part_info(part, memo, &mut plan.shapes);
+        let index = plan.nodes.len();
+        plan.nodes.push(PlannedNode {
+            name,
+            place,
+            parent,
+            shape,
+        });
+        path.push(part);
+        for child in children.iter() {
+            if plan.nodes.len() >= MAX_ASSEMBLY_NODES {
+                plan.truncated = true;
+                break;
+            }
+            let name = match child.part {
+                Part::Product(pd) => self
+                    .product_name(pd)
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or(child.name.clone()),
+                Part::Shape(_) => child.name.clone(),
+            };
+            self.plan_node(child.part, name, child.place, Some(index), path, plan, memo);
+        }
+        path.pop();
+    }
+
+    /// The faces and shells under a set of solids.
+    fn faces_and_shells(&self, solids: &[u64]) -> (Vec<u64>, Vec<u64>) {
+        let file = self.file;
+        let mut shells: Vec<u64> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for s in solids {
+            let Some(e) = file.get(*s) else { continue };
+            let mut found: Vec<u64> = Vec::new();
+            match e.kind.as_str() {
+                "MANIFOLD_SOLID_BREP" => found.extend(e.arg(1).and_then(Arg::as_ref)),
+                "BREP_WITH_VOIDS" => {
+                    found.extend(e.arg(1).and_then(Arg::as_ref));
+                    for v in e.arg(2).map(Arg::refs).unwrap_or_default() {
+                        // ORIENTED_CLOSED_SHELL(name, *, closed_shell_element, orientation)
+                        match file.get(v) {
+                            Some(o) if o.kind == "ORIENTED_CLOSED_SHELL" => {
+                                found.extend(o.arg(2).and_then(Arg::as_ref))
+                            }
+                            _ => found.push(v),
+                        }
+                    }
+                }
+                _ => found.extend(e.arg(1).map(Arg::refs).unwrap_or_default()),
+            }
+            shells.extend(found.into_iter().filter(|sh| seen.insert(*sh)));
+        }
+        let mut faces = Vec::new();
+        for sh in &shells {
+            if let Some(e) = file.get(*sh) {
+                faces.extend(e.arg(1).map(Arg::refs).unwrap_or_default());
+            }
+        }
+        (faces, shells)
+    }
+}
+
+/// `(rep_1, rep_2, transformation)` of a representation relationship, in either its
+/// simple or its complex form.
+fn relationship(e: &Entity) -> Option<(u64, u64, Option<u64>)> {
+    let transform_part = e.part("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION");
+    // REPRESENTATION_RELATIONSHIP(name, description, rep_1, rep_2).
+    let base = e
+        .part("REPRESENTATION_RELATIONSHIP")
+        .or_else(|| {
+            e.part("SHAPE_REPRESENTATION_RELATIONSHIP")
+                .filter(|a| a.len() >= 4)
+        })
+        .or_else(|| transform_part.filter(|a| a.len() >= 5))?;
+    let a = base.get(2).and_then(Arg::as_ref)?;
+    let b = base.get(3).and_then(Arg::as_ref)?;
+    let operator = match transform_part {
+        // The simple form lists its own arguments after the inherited four.
+        Some(args) if args.len() >= 5 => args.get(4).and_then(Arg::as_ref),
+        Some(args) => args.first().and_then(Arg::as_ref),
+        None => None,
+    };
+    Some((a, b, operator))
+}
+
+/// The transformation of an `ITEM_DEFINED_TRANSFORMATION`: it takes coordinates in
+/// the first item's axes to coordinates in the second's.
+fn item_transform(file: &StepFile, id: u64) -> Option<Placement> {
+    let e = file.expect(id, "ITEM_DEFINED_TRANSFORMATION")?;
+    let first = e
+        .arg(2)
+        .and_then(Arg::as_ref)
+        .and_then(|r| axis_frame(file, r))?;
+    let second = e
+        .arg(3)
+        .and_then(Arg::as_ref)
+        .and_then(|r| axis_frame(file, r))?;
+    Some(Placement::from_frame(second).after(&Placement::from_frame(first).inverse()))
+}
+
+/// Create the scene nodes and B-reps of a planned assembly. Returns the face ids
+/// that went into a B-rep, so that anything left over can still be added.
+fn emit_assembly(
+    file: &StepFile,
+    structure: &ProductStructure,
+    plan: &Plan,
+    document: &mut Document<f64>,
+) -> Result<std::collections::BTreeSet<u64>> {
+    let mut covered = std::collections::BTreeSet::new();
+    let mut made: Vec<Option<iron_core::EntityId>> = vec![None; plan.shapes.len()];
+    let mut index_of: Vec<usize> = Vec::with_capacity(plan.nodes.len());
+    let mut summary = Vec::new();
+    for p in &plan.nodes {
+        let mut node = Node::new(p.name.clone());
+        node.transform = p.place.to_transform();
+        if let Some(shape) = p.shape {
+            let brep_id = match made[shape] {
+                Some(id) => id,
+                None => {
+                    let (faces, shells) = structure.faces_and_shells(&plan.shapes[shape]);
+                    covered.extend(faces.iter().copied());
+                    let brep = read_brep_of(file, p.name.clone(), &faces, &shells);
+                    brep.validate()?;
+                    summary.push(brep.statistics().summary());
+                    let id = document.add_brep(brep);
+                    made[shape] = Some(id);
+                    id
+                }
+            };
+            node.geometry.push(GeometryRef::Brep(brep_id));
+        }
+        let parent = p.parent.map(|i| index_of[i]);
+        index_of.push(document.scene.add(node, parent)?);
+    }
+    document.record(
+        "import_step",
+        format!(
+            "assembly of {} placed nodes; {}",
+            plan.nodes.len(),
+            summary.join("; ")
+        ),
+    );
+    if plan.truncated {
+        document.record(
+            "import_step",
+            format!(
+                "warning: the assembly tree was cut off at {MAX_ASSEMBLY_NODES} nodes or \
+                 {MAX_ASSEMBLY_DEPTH} levels; components past that are not placed"
+            ),
+        );
+    }
+    if plan.cyclic {
+        document.record(
+            "import_step",
+            "warning: a product is used inside itself; that use was skipped".to_string(),
+        );
+    }
+    Ok(covered)
 }
 
 /// Writes STEP as a faceted b-rep.
@@ -1105,6 +2142,516 @@ impl Exporter for StepExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read_brep(file: &StepFile, name: String) -> Brep<f64> {
+        let (faces, shells) = all_faces_and_shells(file);
+        read_brep_of(file, name, &faces, &shells)
+    }
+
+    fn read_all(text: &str) -> Brep<f64> {
+        read_brep(&parse(&wrap(text)).unwrap(), "t".into())
+    }
+
+    /// A unit square in the z = 0 plane, as an ADVANCED_FACE on a PLANE, with the
+    /// given bound orientation and face sense; the loop is listed counter-clockwise.
+    fn square_face(bound: &str, face: &str) -> String {
+        format!(
+            "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #2 = CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #3 = CARTESIAN_POINT('',(1.,1.,0.));\n\
+             #4 = CARTESIAN_POINT('',(0.,1.,0.));\n\
+             #5 = DIRECTION('',(0.,0.,1.));\n\
+             #6 = AXIS2_PLACEMENT_3D('',#1,#5,$);\n\
+             #7 = PLANE('',#6);\n\
+             #11 = VERTEX_POINT('',#1);\n\
+             #12 = VERTEX_POINT('',#2);\n\
+             #13 = VERTEX_POINT('',#3);\n\
+             #14 = VERTEX_POINT('',#4);\n\
+             #20 = EDGE_CURVE('',#11,#12,#7,.T.);\n\
+             #21 = EDGE_CURVE('',#12,#13,#7,.T.);\n\
+             #22 = EDGE_CURVE('',#13,#14,#7,.T.);\n\
+             #23 = EDGE_CURVE('',#14,#11,#7,.T.);\n\
+             #30 = ORIENTED_EDGE('',*,*,#20,.T.);\n\
+             #31 = ORIENTED_EDGE('',*,*,#21,.T.);\n\
+             #32 = ORIENTED_EDGE('',*,*,#22,.T.);\n\
+             #33 = ORIENTED_EDGE('',*,*,#23,.T.);\n\
+             #40 = EDGE_LOOP('',(#30,#31,#32,#33));\n\
+             #41 = FACE_OUTER_BOUND('',#40,{bound});\n\
+             #50 = ADVANCED_FACE('',(#41),#7,{face});\n\
+             #60 = CLOSED_SHELL('',(#50));\n"
+        )
+    }
+
+    #[test]
+    fn a_face_bound_that_runs_against_the_face_is_stored_reversed() {
+        // T: the loop is kept as written, and the face says so.
+        let brep = read_all(&square_face(".T.", ".T."));
+        assert!(brep.faces[0].loops_oriented);
+        let l = &brep.loops[brep.faces[0].loops[0] as usize];
+        assert_eq!(l.edges.len(), 4);
+        assert!(l.edges.iter().all(|u| !u.reversed));
+        assert_eq!(l.edges[0].edge, 0);
+
+        // F: the loop is stored backwards, last edge first, each use flipped.
+        let brep = read_all(&square_face(".F.", ".T."));
+        assert!(brep.faces[0].loops_oriented);
+        let l = &brep.loops[brep.faces[0].loops[0] as usize];
+        assert!(l.edges.iter().all(|u| u.reversed));
+        assert_eq!(l.edges[0].edge, 3);
+        brep.validate().unwrap();
+
+        // The face's own sense is kept separately.
+        let brep = read_all(&square_face(".T.", ".F."));
+        assert!(brep.faces[0].reversed);
+    }
+
+    #[test]
+    fn a_bound_with_no_orientation_leaves_the_loops_to_be_inferred() {
+        let text = square_face(".T.", ".T.").replace("#40,.T.)", "#40,$)");
+        let brep = read_all(&text);
+        assert!(!brep.faces[0].loops_oriented);
+        let l = &brep.loops[brep.faces[0].loops[0] as usize];
+        assert!(l.edges.iter().all(|u| !u.reversed));
+    }
+
+    #[test]
+    fn oriented_loops_mesh_to_the_same_face_whichever_way_they_are_written() {
+        use iron_geom::TessellationOptions;
+        // The same square with its loop written counter-clockwise (T) and clockwise (F),
+        // the second reversing every oriented edge and the bound flag.
+        let ccw = read_all(&square_face(".T.", ".T."));
+        let cw_text = square_face(".F.", ".T.")
+            .replace(
+                "#30 = ORIENTED_EDGE('',*,*,#20,.T.)",
+                "#30 = ORIENTED_EDGE('',*,*,#23,.F.)",
+            )
+            .replace(
+                "#31 = ORIENTED_EDGE('',*,*,#21,.T.)",
+                "#31 = ORIENTED_EDGE('',*,*,#22,.F.)",
+            )
+            .replace(
+                "#32 = ORIENTED_EDGE('',*,*,#22,.T.)",
+                "#32 = ORIENTED_EDGE('',*,*,#21,.F.)",
+            )
+            .replace(
+                "#33 = ORIENTED_EDGE('',*,*,#23,.T.)",
+                "#33 = ORIENTED_EDGE('',*,*,#20,.F.)",
+            );
+        let cw = read_all(&cw_text);
+        let a = ccw.tessellate(&TessellationOptions::default());
+        let b = cw.tessellate(&TessellationOptions::default());
+        assert!(
+            (a.surface_area() - 1.0).abs() < 1e-9,
+            "{}",
+            a.surface_area()
+        );
+        assert!(
+            (b.surface_area() - 1.0).abs() < 1e-9,
+            "{}",
+            b.surface_area()
+        );
+        // Outward is +z for both: a T bound on a plane with normal +z.
+        for m in [&a, &b] {
+            for f in 0..m.num_faces() {
+                assert!(m.face_normal(f).unwrap().z() > 0.99);
+            }
+        }
+    }
+
+    /// A circle of radius 2 about the z axis, with an edge from `a` to `b`.
+    fn arc_edge(sense: &str, from: &str, to: &str) -> String {
+        format!(
+            "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #2 = DIRECTION('',(0.,0.,1.));\n\
+             #3 = AXIS2_PLACEMENT_3D('',#1,#2,$);\n\
+             #4 = CIRCLE('',#3,2.);\n\
+             #5 = CARTESIAN_POINT('',({from}));\n\
+             #6 = CARTESIAN_POINT('',({to}));\n\
+             #7 = VERTEX_POINT('',#5);\n\
+             #8 = VERTEX_POINT('',#6);\n\
+             #9 = EDGE_CURVE('',#7,#8,#4,{sense});\n\
+             #10 = ORIENTED_EDGE('',*,*,#9,.T.);\n\
+             #11 = EDGE_LOOP('',(#10));\n\
+             #12 = FACE_OUTER_BOUND('',#11,.T.);\n\
+             #13 = PLANE('',#3);\n\
+             #14 = ADVANCED_FACE('',(#12),#13,.T.);\n"
+        )
+    }
+
+    fn arc_of(brep: &Brep<f64>) -> (Vec3<f64>, (f64, f64)) {
+        match &brep.curves[0] {
+            Curve::Circle { axis, range, .. } => (*axis, *range),
+            other => panic!("not a circle: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_circle_edge_covers_just_its_arc() {
+        // From (2,0,0) to (0,2,0) counter-clockwise: a quarter turn.
+        let brep = read_all(&arc_edge(".T.", "2.,0.,0.", "0.,2.,0."));
+        let (axis, (a0, a1)) = arc_of(&brep);
+        assert!(axis.z() > 0.99);
+        assert!(
+            ((a1 - a0) - std::f64::consts::FRAC_PI_2).abs() < 1e-9,
+            "{a0} {a1}"
+        );
+        // And the curve tessellates to that arc, from one vertex to the other.
+        let pts = brep.curves[0].tessellate(9);
+        assert!((pts[0] - Vec3::new(2.0, 0.0, 0.0)).length() < 1e-9);
+        assert!((pts[8] - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-9);
+        // The midpoint is on the short side.
+        assert!(pts[4].x() > 1.0 && pts[4].y() > 1.0);
+    }
+
+    #[test]
+    fn same_sense_false_makes_the_arc_run_the_other_way() {
+        // The same two vertices, but the edge runs clockwise about the circle's axis:
+        // from (2,0,0) to (0,2,0) the long way round, three quarters of a turn.
+        let brep = read_all(&arc_edge(".F.", "2.,0.,0.", "0.,2.,0."));
+        let (axis, (a0, a1)) = arc_of(&brep);
+        assert!(axis.z() < -0.99, "the axis is reversed");
+        assert!(
+            ((a1 - a0) - 1.5 * std::f64::consts::PI).abs() < 1e-9,
+            "{a0} {a1}"
+        );
+        let pts = brep.curves[0].tessellate(13);
+        assert!((pts[0] - Vec3::new(2.0, 0.0, 0.0)).length() < 1e-9);
+        assert!((pts[12] - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-9);
+        // Clockwise from +x passes through -y.
+        assert!(pts.iter().any(|p| p.y() < -1.9));
+    }
+
+    #[test]
+    fn a_closed_circle_edge_is_a_whole_turn() {
+        let brep = read_all(&arc_edge(".T.", "2.,0.,0.", "2.,0.,0."));
+        let (_, (a0, a1)) = arc_of(&brep);
+        assert!(((a1 - a0) - std::f64::consts::TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_ellipse_edge_becomes_an_exact_arc() {
+        let text = "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+            #2 = DIRECTION('',(0.,0.,1.));\n\
+            #3 = DIRECTION('',(1.,0.,0.));\n\
+            #4 = AXIS2_PLACEMENT_3D('',#1,#2,#3);\n\
+            #5 = ELLIPSE('',#4,4.,2.);\n\
+            #6 = CARTESIAN_POINT('',(4.,0.,0.));\n\
+            #7 = CARTESIAN_POINT('',(0.,2.,0.));\n\
+            #8 = VERTEX_POINT('',#6);\n\
+            #9 = VERTEX_POINT('',#7);\n\
+            #10 = EDGE_CURVE('',#8,#9,#5,.T.);\n\
+            #11 = ORIENTED_EDGE('',*,*,#10,.T.);\n\
+            #12 = EDGE_LOOP('',(#11));\n\
+            #13 = FACE_OUTER_BOUND('',#12,.T.);\n\
+            #14 = PLANE('',#4);\n\
+            #15 = ADVANCED_FACE('',(#13),#14,.T.);\n";
+        let brep = read_all(text);
+        let Curve::Nurbs(c) = &brep.curves[0] else {
+            panic!("an ellipse is a NURBS: {:?}", brep.curves);
+        };
+        let pts = c.tessellate(33);
+        assert!((pts[0] - Vec3::new(4.0, 0.0, 0.0)).length() < 1e-9);
+        assert!((pts[32] - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-9);
+        // Every sample is on x^2/16 + y^2/4 = 1.
+        for p in &pts {
+            let e = p.x() * p.x() / 16.0 + p.y() * p.y() / 4.0;
+            assert!((e - 1.0).abs() < 1e-9, "{p:?} {e}");
+        }
+    }
+
+    #[test]
+    fn a_spline_edge_the_edge_runs_against_is_reversed() {
+        let text = "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+            #2 = CARTESIAN_POINT('',(1.,1.,0.));\n\
+            #3 = CARTESIAN_POINT('',(2.,0.,0.));\n\
+            #4 = B_SPLINE_CURVE_WITH_KNOTS('',2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n\
+            #5 = VERTEX_POINT('',#3);\n\
+            #6 = VERTEX_POINT('',#1);\n\
+            #7 = EDGE_CURVE('',#5,#6,#4,.F.);\n";
+        let brep = read_all(&format!("{text}#10 = DIRECTION('',(0.,0.,1.));\n"));
+        // No face uses the edge, so build it directly.
+        assert!(brep.edges.is_empty());
+        let file = parse(&wrap(text)).unwrap();
+        let curve =
+            read_curve(&file, 4, (Vec3::new(2.0, 0.0, 0.0), Vec3::zero()), false, 0).unwrap();
+        let Curve::Nurbs(c) = curve else { panic!() };
+        assert_eq!(c.degree, 2);
+        let pts = c.tessellate(3);
+        assert!(
+            (pts[0] - Vec3::new(2.0, 0.0, 0.0)).length() < 1e-9,
+            "{pts:?}"
+        );
+        assert!((pts[2] - Vec3::zero()).length() < 1e-9);
+    }
+
+    #[test]
+    fn a_b_spline_surface_with_knots_is_read() {
+        // A 3 x 2 bilinear-in-v quadratic-in-u patch.
+        let text = "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+            #2 = CARTESIAN_POINT('',(0.,1.,0.));\n\
+            #3 = CARTESIAN_POINT('',(1.,0.,1.));\n\
+            #4 = CARTESIAN_POINT('',(1.,1.,1.));\n\
+            #5 = CARTESIAN_POINT('',(2.,0.,0.));\n\
+            #6 = CARTESIAN_POINT('',(2.,1.,0.));\n\
+            #7 = B_SPLINE_SURFACE_WITH_KNOTS('',2,1,((#1,#2),(#3,#4),(#5,#6)),.UNSPECIFIED.,.F.,.F.,.F.,(3,3),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);\n";
+        let file = parse(&wrap(text)).unwrap();
+        let Some(Surface::Nurbs(s)) = read_surface(&file, 7) else {
+            panic!("not read");
+        };
+        assert_eq!((s.degree_u, s.degree_v, s.count_u, s.count_v), (2, 1, 3, 2));
+        assert_eq!(s.control_points.len(), 6);
+        assert_eq!(s.knots_u.values, [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        assert_eq!(s.knots_v.values, [0.0, 0.0, 1.0, 1.0]);
+        assert!(s.weights.iter().all(|w| *w == 1.0));
+        // The corners of the net are on the surface; the middle is pulled towards it.
+        let p = s.evaluate(1.0, 1.0);
+        assert!((p - Vec3::new(2.0, 1.0, 0.0)).length() < 1e-9);
+        let m = s.evaluate(0.5, 0.0);
+        assert!((m.z() - 0.5).abs() < 1e-9, "{m:?}");
+    }
+
+    #[test]
+    fn a_rational_b_spline_surface_in_complex_form_has_weights() {
+        let text = "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+            #2 = CARTESIAN_POINT('',(0.,1.,0.));\n\
+            #3 = CARTESIAN_POINT('',(1.,0.,0.));\n\
+            #4 = CARTESIAN_POINT('',(1.,1.,0.));\n\
+            #7 = ( BOUNDED_SURFACE() B_SPLINE_SURFACE(1,1,((#1,#2),(#3,#4)),.UNSPECIFIED.,.F.,.F.,.F.) \
+            B_SPLINE_SURFACE_WITH_KNOTS((2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.) \
+            RATIONAL_B_SPLINE_SURFACE(((1.,2.),(3.,4.))) REPRESENTATION_ITEM('') SURFACE() );\n";
+        let file = parse(&wrap(text)).unwrap();
+        let Some(Surface::Nurbs(s)) = read_surface(&file, 7) else {
+            panic!("not read");
+        };
+        assert_eq!(s.weights, [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!((s.count_u, s.count_v), (2, 2));
+    }
+
+    #[test]
+    fn a_rational_b_spline_curve_in_complex_form_has_weights() {
+        let text = "#1 = CARTESIAN_POINT('',(1.,0.,0.));\n\
+            #2 = CARTESIAN_POINT('',(1.,1.,0.));\n\
+            #3 = CARTESIAN_POINT('',(0.,1.,0.));\n\
+            #4 = ( BOUNDED_CURVE() B_SPLINE_CURVE(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.) \
+            B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.) CURVE() \
+            RATIONAL_B_SPLINE_CURVE((1.,0.7071067811865476,1.)) REPRESENTATION_ITEM('') );\n";
+        let file = parse(&wrap(text)).unwrap();
+        let c = read_bspline_curve(&file, file.get(4).unwrap()).unwrap();
+        assert_eq!(c.weights.len(), 3);
+        // A quarter circle: every sample is on the unit circle.
+        for p in c.tessellate(9) {
+            assert!((p.length() - 1.0).abs() < 1e-9, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_spline_is_not_read() {
+        // Three points of degree 5, and a surface whose rows disagree in length.
+        let text = "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+            #2 = B_SPLINE_CURVE_WITH_KNOTS('',5,(#1,#1,#1),.UNSPECIFIED.,.F.,.F.,(6,6),(0.,1.),.UNSPECIFIED.);\n\
+            #3 = B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#1,#1),(#1)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);\n\
+            #4 = B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#1,#1),(#1,#1)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(1.,0.),(0.,1.),.UNSPECIFIED.);\n";
+        let file = parse(&wrap(text)).unwrap();
+        assert!(read_bspline_curve(&file, file.get(2).unwrap()).is_none());
+        assert!(read_surface(&file, 3).is_none());
+        assert!(read_surface(&file, 4).is_none());
+    }
+
+    #[test]
+    fn a_declared_degree_or_knot_count_cannot_size_an_allocation() {
+        // A degree of four billion on the implied-knot types, a huge multiplicity
+        // list, and a surface degree past the cap: all refused before allocating.
+        let mults = vec!["64"; 200_000].join(",");
+        let knots = vec!["0."; 200_000].join(",");
+        let text = format!(
+            "#1 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+             #2 = CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #3 = QUASI_UNIFORM_CURVE('',4000000000,(#1,#2),.UNSPECIFIED.,.F.,.F.);\n\
+             #4 = UNIFORM_CURVE('',1.E300,(#1,#2),.UNSPECIFIED.,.F.,.F.);\n\
+             #5 = B_SPLINE_CURVE_WITH_KNOTS('',1,(#1,#2),.UNSPECIFIED.,.F.,.F.,({mults}),({knots}),.UNSPECIFIED.);\n\
+             #6 = BEZIER_SURFACE('',4000000000,1,((#1,#2),(#1,#2)),.UNSPECIFIED.,.F.,.F.,.F.);\n"
+        );
+        let file = parse(&wrap(&text)).unwrap();
+        for id in [3, 4, 5] {
+            assert!(read_bspline_curve(&file, file.get(id).unwrap()).is_none());
+        }
+        assert!(read_surface(&file, 6).is_none());
+    }
+
+    /// An assembly of two copies of a part, placed by two usages.
+    fn two_instances() -> String {
+        let body = "#100 = CARTESIAN_POINT('',(0.,0.,0.));\n\
+            #101 = CARTESIAN_POINT('',(1.,0.,0.));\n\
+            #102 = CARTESIAN_POINT('',(1.,1.,0.));\n\
+            #103 = CARTESIAN_POINT('',(0.,1.,0.));\n\
+            #104 = DIRECTION('',(0.,0.,1.));\n\
+            #105 = DIRECTION('',(1.,0.,0.));\n\
+            #106 = AXIS2_PLACEMENT_3D('',#100,#104,#105);\n\
+            #107 = PLANE('',#106);\n\
+            #110 = VERTEX_POINT('',#100);\n\
+            #111 = VERTEX_POINT('',#101);\n\
+            #112 = VERTEX_POINT('',#102);\n\
+            #113 = VERTEX_POINT('',#103);\n\
+            #120 = EDGE_CURVE('',#110,#111,#107,.T.);\n\
+            #121 = EDGE_CURVE('',#111,#112,#107,.T.);\n\
+            #122 = EDGE_CURVE('',#112,#113,#107,.T.);\n\
+            #123 = EDGE_CURVE('',#113,#110,#107,.T.);\n\
+            #130 = ORIENTED_EDGE('',*,*,#120,.T.);\n\
+            #131 = ORIENTED_EDGE('',*,*,#121,.T.);\n\
+            #132 = ORIENTED_EDGE('',*,*,#122,.T.);\n\
+            #133 = ORIENTED_EDGE('',*,*,#123,.T.);\n\
+            #140 = EDGE_LOOP('',(#130,#131,#132,#133));\n\
+            #141 = FACE_OUTER_BOUND('',#140,.T.);\n\
+            #150 = ADVANCED_FACE('',(#141),#107,.T.);\n\
+            #160 = CLOSED_SHELL('',(#150));\n\
+            #161 = MANIFOLD_SOLID_BREP('',#160);\n";
+        let structure = "#1 = PRODUCT('Top','Top','',());\n\
+            #2 = PRODUCT_DEFINITION_FORMATION('','',#1);\n\
+            #3 = PRODUCT_DEFINITION('design','',#2,$);\n\
+            #4 = PRODUCT('Bolt','Bolt','',());\n\
+            #5 = PRODUCT_DEFINITION_FORMATION('','',#4);\n\
+            #6 = PRODUCT_DEFINITION('design','',#5,$);\n\
+            #10 = PRODUCT_DEFINITION_SHAPE('','',#3);\n\
+            #11 = SHAPE_REPRESENTATION('',(#200),#9);\n\
+            #12 = SHAPE_DEFINITION_REPRESENTATION(#10,#11);\n\
+            #13 = PRODUCT_DEFINITION_SHAPE('','',#6);\n\
+            #14 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#200,#161),#9);\n\
+            #15 = SHAPE_DEFINITION_REPRESENTATION(#13,#14);\n\
+            #9 = GEOMETRIC_REPRESENTATION_CONTEXT(3);\n\
+            #200 = AXIS2_PLACEMENT_3D('',#100,#104,#105);\n\
+            #210 = CARTESIAN_POINT('',(10.,0.,0.));\n\
+            #211 = AXIS2_PLACEMENT_3D('',#210,#104,#105);\n\
+            #212 = CARTESIAN_POINT('',(0.,5.,0.));\n\
+            #213 = DIRECTION('',(0.,1.,0.));\n\
+            #214 = DIRECTION('',(-1.,0.,0.));\n\
+            #215 = AXIS2_PLACEMENT_3D('',#212,#104,#213);\n\
+            #300 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','left','',#3,#6,$);\n\
+            #301 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('2','right','',#3,#6,$);\n\
+            #310 = ITEM_DEFINED_TRANSFORMATION('','',#200,#211);\n\
+            #311 = ( REPRESENTATION_RELATIONSHIP('','',#14,#11) \
+              REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#310) SHAPE_REPRESENTATION_RELATIONSHIP() );\n\
+            #312 = PRODUCT_DEFINITION_SHAPE('','',#300);\n\
+            #313 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#311,#312);\n\
+            #320 = ITEM_DEFINED_TRANSFORMATION('','',#200,#215);\n\
+            #321 = ( REPRESENTATION_RELATIONSHIP('','',#14,#11) \
+              REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#320) SHAPE_REPRESENTATION_RELATIONSHIP() );\n\
+            #322 = PRODUCT_DEFINITION_SHAPE('','',#301);\n\
+            #323 = CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#321,#322);\n";
+        wrap(&format!("{body}{structure}"))
+    }
+
+    #[test]
+    fn two_usages_of_a_part_are_two_placed_nodes_sharing_one_brep() {
+        let doc = StepImporter
+            .read(two_instances().as_bytes(), &ImportContext::default())
+            .unwrap();
+        let names: Vec<&str> = doc.scene.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["Top", "Bolt", "Bolt"], "{names:?}");
+        assert_eq!(doc.breps.len(), 1, "the part is stored once");
+        let placed: Vec<_> = doc.scene.nodes[1..]
+            .iter()
+            .map(|n| n.transform.translation)
+            .collect();
+        assert!(
+            (placed[0] - Vec3::new(10.0, 0.0, 0.0)).length() < 1e-9,
+            "{placed:?}"
+        );
+        assert!(
+            (placed[1] - Vec3::new(0.0, 5.0, 0.0)).length() < 1e-9,
+            "{placed:?}"
+        );
+        // The second is also turned a quarter turn: its reference direction is +y,
+        // so the part's (1,0,0) lands one unit along +y from its origin (0,5,0).
+        let m = doc.scene.nodes[2].transform.to_mat4();
+        let p = m.transform_point(Vec3::new(1.0, 0.0, 0.0));
+        assert!((p - Vec3::new(0.0, 6.0, 0.0)).length() < 1e-9, "{p:?}");
+        // Both nodes refer to the same B-rep.
+        assert_eq!(doc.scene.nodes[1].geometry, doc.scene.nodes[2].geometry);
+    }
+
+    #[test]
+    fn a_product_structure_with_a_cycle_does_not_loop() {
+        let text = two_instances().replace(
+            "#300 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','left','',#3,#6,$);",
+            "#300 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','left','',#3,#6,$);\n\
+             #302 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','back','',#6,#3,$);",
+        );
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert!(doc.scene.nodes.len() < 50);
+
+        // A part that uses itself under a real root: the use is skipped, the
+        // two placed instances remain, and the skip is reported.
+        let text = two_instances().replace(
+            "#300 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','left','',#3,#6,$);",
+            "#300 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','left','',#3,#6,$);\n\
+             #302 = NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','self','',#6,#6,$);",
+        );
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.scene.nodes.len(), 3);
+        assert!(
+            doc.provenance
+                .iter()
+                .any(|e| e.detail.contains("used inside itself"))
+        );
+    }
+
+    #[test]
+    fn a_deeply_shared_assembly_is_capped_and_shares_one_brep() {
+        // Forty levels, each using the one below twice: 2^40 placements if
+        // expanded. The plan stops at the node cap, says so, and every placed
+        // instance refers to the single B-rep of the one part.
+        let mut chain = String::new();
+        let mut below = 6;
+        for level in 0..40u64 {
+            let pd = 5000 + level * 10;
+            chain.push_str(&format!(
+                "#{pd} = PRODUCT_DEFINITION('design','',#5,$);\n\
+                 #{a} = NEXT_ASSEMBLY_USAGE_OCCURRENCE('a','a','',#{pd},#{below},$);\n\
+                 #{b} = NEXT_ASSEMBLY_USAGE_OCCURRENCE('b','b','',#{pd},#{below},$);\n",
+                a = pd + 1,
+                b = pd + 2,
+            ));
+            below = pd;
+        }
+        let text = two_instances().replace("DATA;\n", &format!("DATA;\n{chain}"));
+        assert!(text.contains("#5390 ="), "the chain was not inserted");
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert!(doc.scene.nodes.len() <= MAX_ASSEMBLY_NODES + 1);
+        assert!(doc.scene.nodes.len() > 1000);
+        assert!(doc.provenance.iter().any(|e| e.detail.contains("cut off")));
+        let mut geometry: Vec<_> = Vec::new();
+        for n in &doc.scene.nodes {
+            for g in &n.geometry {
+                if !geometry.contains(g) {
+                    geometry.push(*g);
+                }
+            }
+        }
+        assert_eq!(geometry.len(), 1, "{geometry:?}");
+    }
+
+    #[test]
+    fn placements_compose_and_invert() {
+        let a = Placement::from_frame((
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ));
+        let id = a.after(&a.inverse());
+        for i in 0..3 {
+            for j in 0..3 {
+                assert!((id.r[i][j] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-12);
+            }
+            assert!(id.t[i].abs() < 1e-12);
+        }
+    }
 
     /// A single planar triangular face, spelled the way a CAD exporter would:
     /// three vertices joined by three edges into one closed loop.

@@ -316,7 +316,8 @@ struct Model {
     curves: Vec<CurveF>,
     surfaces: Vec<SurfDef>,
     loops: Vec<Vec<(usize, bool)>>,
-    faces: Vec<(usize, Vec<usize>, bool)>,
+    /// Surface, loops, reversed, loops oriented by the source.
+    faces: Vec<(usize, Vec<usize>, bool, bool)>,
 }
 
 fn p3<S: Scalar>(v: Vec3<S>) -> P3 {
@@ -537,6 +538,7 @@ impl Model {
                         f.surface as usize,
                         f.loops.iter().map(|l| *l as usize).collect(),
                         f.reversed,
+                        f.loops_oriented,
                     )
                 })
                 .collect(),
@@ -2189,6 +2191,8 @@ struct FaceWork {
     loops: Vec<LoopWork>,
     /// This face's remaining work allowance (see `FACE_WORK`).
     work: Budget,
+    /// The source stated which side of each loop the face is on.
+    oriented: bool,
 }
 
 struct LoopWork {
@@ -2338,7 +2342,7 @@ impl Model {
         // Work spent so far over all faces; past `WORK_BUDGET` the rest are skipped.
         let mut spent: u64 = 0;
         let exhausted = "the tessellation work budget is exhausted";
-        for (fi, (si, lis, reversed)) in self.faces.iter().enumerate() {
+        for (fi, (si, lis, reversed, oriented)) in self.faces.iter().enumerate() {
             if spent > WORK_BUDGET {
                 report.skipped.push((fi, exhausted.into()));
                 continue;
@@ -2409,6 +2413,7 @@ impl Model {
                 geo,
                 loops,
                 work,
+                oriented: *oriented,
             });
         }
 
@@ -2418,7 +2423,7 @@ impl Model {
 
         // Pass 1: faces whose region the loop geometry fixes.
         for (wi, w) in works.iter_mut().enumerate() {
-            if !w.geo.geometric() {
+            if !w.geo.geometric() && !w.oriented {
                 continue;
             }
             let before = w.work.get();
@@ -2440,7 +2445,7 @@ impl Model {
         let mut pending: Vec<usize> = works
             .iter()
             .enumerate()
-            .filter(|(i, w)| !w.geo.geometric() && !failed.contains(i))
+            .filter(|(i, w)| !w.geo.geometric() && !w.oriented && !failed.contains(i))
             .map(|(i, _)| i)
             .collect();
         while !pending.is_empty() {
@@ -2610,6 +2615,16 @@ fn check_nurbs(geo: &Geo) -> Result<(), String> {
 
 fn decide_geometric(w: &mut FaceWork, diag: f64) -> Result<(), String> {
     check_nurbs(&w.geo)?;
+    if w.oriented {
+        // The source stored every loop with the face on its left seen from outside,
+        // so only the face's own sense decides how the loop runs in `(u, v)`.
+        let s_eff = if w.sigma < 0.0 { -1 } else { 1 };
+        for l in &mut w.loops {
+            l.s_eff = s_eff;
+            l.decided = true;
+        }
+        return Ok(());
+    }
     let maps: Vec<LoopMap> = w
         .loops
         .iter()
@@ -3047,6 +3062,7 @@ mod tests {
             surface: (b.surfaces.len() - 1) as u32,
             loops,
             reversed,
+            loops_oriented: false,
         });
     }
 
@@ -3145,6 +3161,52 @@ mod tests {
         let exact = 100.0 - PI * 4.0;
         assert!((area(&m) - exact).abs() < 0.01 * exact);
         assert!(normals(&m).iter().all(|n| (n.z() - 1.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn oriented_loops_give_the_same_face_as_inferred_ones() {
+        // A face whose loops are stored counter-clockwise as seen from outside, with
+        // the flag set, meshes as the inferred face does; for a reversed face the
+        // loops run clockwise in the surface's own frame.
+        for reversed in [false, true] {
+            let mut b = square_with_hole(reversed);
+            if reversed {
+                let l = &mut b.loops[0].edges;
+                l.reverse();
+                for u in l.iter_mut() {
+                    u.reversed = !u.reversed;
+                }
+            }
+            // The hole runs the other way round from the outer boundary.
+            b.loops[1].edges[0].reversed = !reversed;
+            let inferred = b.tessellate(&TessellationOptions::default());
+            b.faces[0].loops_oriented = true;
+            let (oriented, report) = b.tessellate_with_report(&TessellationOptions::default());
+            assert_eq!(report.meshed, 1, "{:?}", report.skipped);
+            let exact = 100.0 - PI * 4.0;
+            assert!((area(&oriented) - exact).abs() < 0.01 * exact);
+            assert!((area(&oriented) - area(&inferred)).abs() < 1e-9);
+            let z = if reversed { -1.0 } else { 1.0 };
+            assert!(normals(&oriented).iter().all(|n| (n.z() - z).abs() < 1e-12));
+            assert!(winding_agreement(&oriented) > 0.97);
+        }
+    }
+
+    #[test]
+    fn oriented_curved_faces_mesh_like_inferred_ones() {
+        for reversed in [false, true] {
+            let mut b = cylinder_band(reversed);
+            // Seen from outside the band, the bottom circle runs counter-clockwise
+            // about the axis and the top one clockwise; a reversed face is the opposite.
+            b.loops[0].edges[0].reversed = reversed;
+            b.loops[1].edges[0].reversed = !reversed;
+            let inferred = b.tessellate(&TessellationOptions::default());
+            b.faces[0].loops_oriented = true;
+            let (oriented, report) = b.tessellate_with_report(&TessellationOptions::default());
+            assert_eq!(report.meshed, 1, "{:?}", report.skipped);
+            assert!((area(&oriented) - area(&inferred)).abs() < 1e-6 * area(&inferred));
+            assert!(winding_agreement(&oriented) > 0.97);
+        }
     }
 
     /// A cylinder band between two full circles, with no seam edge (the way

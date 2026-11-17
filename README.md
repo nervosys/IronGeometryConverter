@@ -179,7 +179,7 @@ advertising file operations it would always decline.
 
 ### 3. Formats that keep what matters
 
-Twelve formats read and written, and twelve native CAD formats read, with a
+Twelve formats read and written, three more read (3MF, Gaussian `.splat`, SPZ), and twelve native CAD formats read, with a
 `Document` in the middle so N formats need N readers and N writers rather than
 N² converters.
 
@@ -191,10 +191,12 @@ N² converters.
 | OFF | n-gons |
 | glTF / GLB | scene graph, instancing, PBR, point clouds |
 | USDA | stage units, up-axis, mesh prims |
-| STEP (AP203/214) | **exact analytic surfaces, units, B-rep topology** |
+| STEP (AP203/214) | **exact analytic surfaces, units, B-rep topology, assembly placements** |
 | DXF | 3-D faces, polylines, `$INSUNITS` |
 | XYZ / PCD | points with intensity and colour |
 | IGX | everything, tiled and streamable |
+| 3MF | **read**: meshes, component assemblies, build transforms, materials and colours |
+| `.splat`, SPZ | **read**: 3D Gaussian splats as a point cloud with the 3DGS PLY attributes |
 | IGES, ACIS, Rhino, SolidWorks, CATIA V5, NX, Creo, Inventor, Fusion 360, FreeCAD, Creo View, USDC/USDZ | **read**: bodies meshed watertight from exact geometry, assemblies as scenes, in millimetres |
 
 The native CAD formats are decoded by

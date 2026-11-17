@@ -1,6 +1,6 @@
 # Formats
 
-Twelve formats, read and written. What each keeps, what it cannot, and where the
+Fifteen formats, read and written or read. What each keeps, what it cannot, and where the
 traps are.
 
 ## Capability table
@@ -16,11 +16,14 @@ traps are.
 | glTF | yes | yes | metres | yes | scene graph, instancing, PBR |
 | GLB | yes | yes | metres | yes | scene graph, instancing, PBR |
 | USDA | yes | yes | declared | yes | stage units, up-axis, mesh prims |
-| STEP | yes | faceted | declared | yes | exact surfaces, B-rep topology |
+| STEP | yes | faceted | declared | yes | exact surfaces, B-rep topology, assembly placements |
 | DXF | yes | yes | `$INSUNITS` | — | 3-D faces, polylines |
 | XYZ | yes | yes | — | — | points, inferred columns |
 | PCD (ASCII) | yes | yes | — | — | points with declared fields |
 | IGX | yes | yes | yes | yes | everything, tiled |
+| 3MF (`.3mf`) | yes | — | declared | yes | meshes, component assemblies, build transforms, base materials and colour groups |
+| Gaussian splat (`.splat`) | yes | — | — | — | 3DGS splats as a point cloud |
+| SPZ (`.spz`) | yes | — | — | — | 3DGS splats as a point cloud, with SH |
 | IGES | yes | — | mm | yes | exact solids, meshed on read |
 | ACIS (`.sat` `.sab` `.smt` `.smb`) | yes | — | mm | yes | exact solids, meshed on read |
 | Rhino (`.3dm`) | yes | — | mm | yes | exact solids, meshed on read |
@@ -195,10 +198,59 @@ unit, and builds B-rep topology preserving analytic surfaces **as analytic** —
 hole recognised as a cylinder can be drilled; the same hole delivered as a
 spline patch has to be machined.
 
+What the reader keeps of the topology, so that nothing downstream has to guess it:
+
+- `EDGE_CURVE.same_sense` is built into the curve: a circle an edge runs against
+  has its axis reversed, so every arc runs counter-clockwise about its stored
+  axis from its start vertex to its end vertex, and a spline is reversed.
+- Circle and ellipse edges cover the arc between their vertices, not the whole
+  curve. An ellipse becomes an exact rational quadratic NURBS arc.
+- `FACE_BOUND` / `FACE_OUTER_BOUND` orientation flags are applied: a bound marked
+  `.F.` has its loop reversed, and the face is marked `loops_oriented`, which
+  tells the tessellator to trust the loops' direction instead of inferring it. A
+  face with any bound that gives no flag keeps the inference.
+- `B_SPLINE_CURVE_WITH_KNOTS` and `B_SPLINE_SURFACE_WITH_KNOTS` are read, as are
+  the Bezier, uniform and quasi-uniform forms and the rational variants written
+  as complex entities. A spline that does not validate is left unread.
+- `SURFACE_CURVE`, `SEAM_CURVE` and `TRIMMED_CURVE` are unwrapped to the 3-D
+  curve they carry.
+- **Assemblies.** Each `NEXT_ASSEMBLY_USAGE_OCCURRENCE` becomes a scene node
+  placed by its `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` /
+  `ITEM_DEFINED_TRANSFORMATION`, and `MAPPED_ITEM`s are placed by their
+  representation map. A part used twice is two nodes sharing one B-rep. A file
+  with no product structure is one B-rep at the origin, as before. Cycles and
+  absurd depth are cut.
+
 `FACETED_BREP` is read into a mesh directly, and faceted b-rep is what export
 writes: a legitimate AP203 solid that opens in any CAD system, and emphatically
 not a reconstruction of exact surfaces. This engine has no kernel and will not
 pretend the tessellated cylinder it writes is a cylinder.
+
+### 3MF
+
+A zip package whose `3D/3dmodel.model` is XML. Each mesh object is stored once and
+instanced by every use; `<components>` become child nodes with their 3x4
+transforms and `<build>` items place objects in the scene. The `unit` attribute
+sets the document's length unit (default millimetre). Base materials and colour
+groups are kept, with colours converted from sRGB to the linear values the
+document holds. Texture groups, composite and multi-properties materials, the
+slice and beam-lattice extensions and production-extension components in other
+package parts are recorded in the provenance rather than dropped silently. A
+transform with shear is decomposed the way every reader here decomposes one,
+which drops the shear. Read only. Needs the default-on `threemf` feature; without
+it the format is still detected and says that this build cannot read it.
+
+### Gaussian splats: `.splat` and SPZ
+
+Both are carried as a point cloud with exactly the attributes of a 3DGS PLY
+(`f_dc_*`, `opacity` as a logit, `scale_*` as a log, `rot_*` as w,x,y,z, and
+`f_rest_*` for higher-order SH), and the document is tagged in its metadata
+(`gaussian_splats`, `sh_degree`), so one splat consumer handles every source.
+
+`.splat` is the antimatter15 layout, 32 bytes per splat with no header, so there
+is no signature and the extension decides. SPZ is Niantic's gzip-compressed
+format (versions 2 and 3 checked against a reference reader, version 1 not against a real file), detected by its magic; it needs the default-on `spz`
+feature. Both are read only.
 
 ### DXF
 
