@@ -67,9 +67,7 @@ impl PlyType {
             Self::I32 => i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64,
             Self::U32 => u32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64,
             Self::F32 => f32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64,
-            Self::F64 => f64::from_le_bytes([
-                s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-            ]),
+            Self::F64 => f64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]),
         }
     }
 
@@ -221,13 +219,19 @@ fn parse_header(bytes: &[u8]) -> Result<Header> {
                         list_count: Some(count_type),
                     });
                 } else {
-                    let kind = words.get(1).and_then(|w| PlyType::parse(w)).ok_or_else(|| {
-                        IronError::parse(
-                            "ply",
-                            Location::Line(number + 1),
-                            format!("unrecognised property type `{}`", words.get(1).unwrap_or(&"")),
-                        )
-                    })?;
+                    let kind = words
+                        .get(1)
+                        .and_then(|w| PlyType::parse(w))
+                        .ok_or_else(|| {
+                            IronError::parse(
+                                "ply",
+                                Location::Line(number + 1),
+                                format!(
+                                    "unrecognised property type `{}`",
+                                    words.get(1).unwrap_or(&"")
+                                ),
+                            )
+                        })?;
                     let name = words.get(2).unwrap_or(&"property").to_string();
                     reject_duplicate(element, &name, number + 1)?;
                     element.properties.push(Property {
@@ -373,15 +377,13 @@ impl Importer for PlyImporter {
                             // value needs a token or a fixed number of bytes,
                             // so the rest of the input bounds it.
                             let remaining = match header.encoding {
-                                Encoding::Ascii => {
-                                    ascii_tokens.len().saturating_sub(ascii_at)
+                                Encoding::Ascii => ascii_tokens.len().saturating_sub(ascii_at),
+                                _ => {
+                                    bytes.len().saturating_sub(cursor) / property.kind.size().max(1)
                                 }
-                                _ => bytes.len().saturating_sub(cursor)
-                                    / property.kind.size().max(1),
                             };
-                            let mut values = Vec::with_capacity(
-                                crate::format::reserve_for(count, remaining),
-                            );
+                            let mut values =
+                                Vec::with_capacity(crate::format::reserve_for(count, remaining));
                             for _ in 0..count {
                                 values.push(match header.encoding {
                                     Encoding::Ascii => next_ascii(
@@ -490,11 +492,8 @@ fn build_document(
             )
         })?;
 
-    let (Some(x), Some(y), Some(z)) = (
-        vertex.scalar("x"),
-        vertex.scalar("y"),
-        vertex.scalar("z"),
-    ) else {
+    let (Some(x), Some(y), Some(z)) = (vertex.scalar("x"), vertex.scalar("y"), vertex.scalar("z"))
+    else {
         return Err(IronError::parse(
             "ply",
             Location::Unknown,
@@ -525,9 +524,7 @@ fn build_document(
         ));
     }
 
-    let positions: Vec<Vec3<f64>> = (0..x.len())
-        .map(|i| Vec3::new(x[i], y[i], z[i]))
-        .collect();
+    let positions: Vec<Vec3<f64>> = (0..x.len()).map(|i| Vec3::new(x[i], y[i], z[i])).collect();
 
     // Faces, if any. PLY calls the list `vertex_indices` or `vertex_index`
     // depending on who wrote it, and files in the wild use both.
@@ -694,23 +691,21 @@ impl Exporter for PlyExporter {
         // Flatten to a single mesh, since PLY holds one element list.
         let mut combined = Mesh::<f64>::new();
         for (geometry, matrix) in document.scene.flatten() {
-            if let GeometryRef::Mesh(id) = geometry {
-                if let Some(mesh) = document.mesh(id) {
-                    let mut placed = mesh.clone();
-                    placed.transform(&matrix);
-                    combined.append(&placed);
-                }
+            if let GeometryRef::Mesh(id) = geometry
+                && let Some(mesh) = document.mesh(id)
+            {
+                let mut placed = mesh.clone();
+                placed.transform(&matrix);
+                combined.append(&placed);
             }
         }
         let mut cloud_points: Vec<Vec3<f64>> = Vec::new();
         if combined.num_vertices() == 0 {
             for (geometry, matrix) in document.scene.flatten() {
-                if let GeometryRef::PointCloud(id) = geometry {
-                    if let Some(cloud) = document.cloud(id) {
-                        cloud_points.extend(
-                            cloud.positions.iter().map(|p| matrix.transform_point(*p)),
-                        );
-                    }
+                if let GeometryRef::PointCloud(id) = geometry
+                    && let Some(cloud) = document.cloud(id)
+                {
+                    cloud_points.extend(cloud.positions.iter().map(|p| matrix.transform_point(*p)));
                 }
             }
         }
@@ -812,8 +807,7 @@ mod tests {
                     property float x\nproperty float x\n\
                     property float y\nproperty float z\n\
                     end_header\n0 0 0 0\n1 1 2 3\n";
-        let error = read(text.as_bytes())
-            .expect_err("an element declaring `x` twice was accepted");
+        let error = read(text.as_bytes()).expect_err("an element declaring `x` twice was accepted");
         let said = format!("{error}");
         // Caught at the declaration, where the file is actually wrong, rather
         // than several hundred lines later where only the ragged columns show.
@@ -923,11 +917,21 @@ mod tests {
         let attributes = &doc.clouds[0].attributes;
 
         assert_eq!(
-            attributes.get("confidence").unwrap().data.as_scalars().unwrap(),
+            attributes
+                .get("confidence")
+                .unwrap()
+                .data
+                .as_scalars()
+                .unwrap(),
             &[0.9, 0.4]
         );
         assert_eq!(
-            attributes.get("scan_line").unwrap().data.as_scalars().unwrap(),
+            attributes
+                .get("scan_line")
+                .unwrap()
+                .data
+                .as_scalars()
+                .unwrap(),
             &[17.0, 18.0]
         );
     }

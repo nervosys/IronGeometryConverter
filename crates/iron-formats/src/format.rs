@@ -53,6 +53,31 @@ pub enum Format {
     Usda,
     /// IronGeometryConverter's own tiled container.
     Igx,
+    /// IGES 5.x, the fixed-column neutral format older CAD exchange runs on.
+    Iges,
+    /// ACIS solids: `.sat`/`.sab` and the `.smt`/`.smb` files Fusion and
+    /// Inventor embed.
+    Sat,
+    /// FreeCAD document (`.FCStd`, a ZIP of XML and BREP).
+    FreeCad,
+    /// Rhinoceros `.3dm` (openNURBS).
+    Rhino,
+    /// SolidWorks part.
+    SolidWorks,
+    /// Autodesk Fusion 360 archive (`.f3d`, `.f3z`).
+    Fusion360,
+    /// Autodesk Inventor part or assembly (`.ipt`, `.iam`).
+    Inventor,
+    /// Siemens NX part. Shares `.prt` with Creo; the contents decide.
+    NxPart,
+    /// PTC Creo (Pro/ENGINEER) part. Shares `.prt` with NX.
+    CreoPart,
+    /// CATIA V5 part.
+    CatiaPart,
+    /// PTC Creo View visualization container.
+    CreoView,
+    /// USD in its binary crate form (`.usdc`), or packaged (`.usdz`).
+    UsdBinary,
 }
 
 /// A capacity to reserve for a count a file declared about itself.
@@ -74,7 +99,7 @@ pub enum Format {
 /// not have to be tight. It has to be finite and derived from the input rather
 /// than from the file's own claim about itself.
 pub fn reserve_for(declared: usize, available: usize) -> usize {
-declared.min(available)
+    declared.min(available)
 }
 
 impl Format {
@@ -94,10 +119,21 @@ impl Format {
         Format::Step,
         Format::Usda,
         Format::Igx,
+        Format::Iges,
+        Format::Sat,
+        Format::FreeCad,
+        Format::Rhino,
+        Format::SolidWorks,
+        Format::Fusion360,
+        Format::Inventor,
+        Format::NxPart,
+        Format::CreoPart,
+        Format::CatiaPart,
+        Format::CreoView,
+        Format::UsdBinary,
     ];
 
-
-/// A short, stable name, used by the CLI and the agent interface.
+    /// A short, stable name, used by the CLI and the agent interface.
     pub fn name(self) -> &'static str {
         match self {
             Self::StlAscii => "stl-ascii",
@@ -114,6 +150,18 @@ impl Format {
             Self::Step => "step",
             Self::Usda => "usda",
             Self::Igx => "igx",
+            Self::Iges => "iges",
+            Self::Sat => "sat",
+            Self::FreeCad => "fcstd",
+            Self::Rhino => "rhino",
+            Self::SolidWorks => "sldprt",
+            Self::Fusion360 => "f3d",
+            Self::Inventor => "inventor",
+            Self::NxPart => "nx-prt",
+            Self::CreoPart => "creo-prt",
+            Self::CatiaPart => "catpart",
+            Self::CreoView => "pvz",
+            Self::UsdBinary => "usdc",
         }
     }
 
@@ -128,8 +176,19 @@ impl Format {
                 // each format is usually written in.
                 "stl" => Some(Self::StlBinary),
                 "ply" => Some(Self::PlyBinary),
-                "usd" | "usdc" => Some(Self::Usda),
+                "usd" => Some(Self::Usda),
+                "usdz" => Some(Self::UsdBinary),
                 "stp" => Some(Self::Step),
+                "igs" => Some(Self::Iges),
+                "acis" | "sab" | "smt" | "smb" => Some(Self::Sat),
+                "freecad" => Some(Self::FreeCad),
+                "3dm" => Some(Self::Rhino),
+                "solidworks" => Some(Self::SolidWorks),
+                "fusion" | "fusion360" | "f3z" => Some(Self::Fusion360),
+                "ipt" | "iam" => Some(Self::Inventor),
+                "nx" => Some(Self::NxPart),
+                "creo" => Some(Self::CreoPart),
+                "catia" => Some(Self::CatiaPart),
                 _ => None,
             })
     }
@@ -149,6 +208,17 @@ impl Format {
             Self::Step => "step",
             Self::Usda => "usda",
             Self::Igx => "igx",
+            Self::Iges => "igs",
+            Self::Sat => "sat",
+            Self::FreeCad => "FCStd",
+            Self::Rhino => "3dm",
+            Self::SolidWorks => "sldprt",
+            Self::Fusion360 => "f3d",
+            Self::Inventor => "ipt",
+            Self::NxPart | Self::CreoPart => "prt",
+            Self::CatiaPart => "CATPart",
+            Self::CreoView => "pvz",
+            Self::UsdBinary => "usdc",
         }
     }
 
@@ -165,8 +235,22 @@ impl Format {
             "pcd" => &[Format::Pcd],
             "dxf" => &[Format::Dxf],
             "step" | "stp" | "p21" => &[Format::Step],
-            "usda" | "usd" => &[Format::Usda],
+            "usda" => &[Format::Usda],
+            // `.usd` is either encoding; the contents decide.
+            "usd" => &[Format::Usda, Format::UsdBinary],
+            "usdc" | "usdz" => &[Format::UsdBinary],
             "igx" => &[Format::Igx],
+            "iges" | "igs" => &[Format::Iges],
+            "sat" | "sab" | "smt" | "smb" => &[Format::Sat],
+            "fcstd" => &[Format::FreeCad],
+            "3dm" => &[Format::Rhino],
+            "sldprt" => &[Format::SolidWorks],
+            "f3d" | "f3z" => &[Format::Fusion360],
+            "ipt" | "iam" => &[Format::Inventor],
+            // NX and Creo both use `.prt`; the reader asks the bytes which.
+            "prt" => &[Format::NxPart, Format::CreoPart],
+            "catpart" => &[Format::CatiaPart],
+            "pvz" => &[Format::CreoView],
             _ => &[],
         }
     }
@@ -185,6 +269,28 @@ impl Format {
                 | Self::Dxf
                 | Self::Step
                 | Self::Usda
+                | Self::Iges
+        )
+    }
+
+    /// A native CAD format, read through cadmpeg (the `native-cad` feature)
+    /// and never written: those encoders start from an exact B-rep, and the
+    /// engine's documents are meshes.
+    pub fn is_native_cad(self) -> bool {
+        matches!(
+            self,
+            Self::Iges
+                | Self::Sat
+                | Self::FreeCad
+                | Self::Rhino
+                | Self::SolidWorks
+                | Self::Fusion360
+                | Self::Inventor
+                | Self::NxPart
+                | Self::CreoPart
+                | Self::CatiaPart
+                | Self::CreoView
+                | Self::UsdBinary
         )
     }
 
@@ -200,7 +306,18 @@ impl Format {
             Self::Gltf | Self::Glb | Self::Usda => Carries::SceneWithMaterials,
             Self::Xyz | Self::Pcd => Carries::PointsOnly,
             Self::Dxf => Carries::CurvesAndFacets,
-            Self::Step => Carries::ExactSolids,
+            Self::Step
+            | Self::Iges
+            | Self::Sat
+            | Self::FreeCad
+            | Self::Rhino
+            | Self::SolidWorks
+            | Self::Fusion360
+            | Self::Inventor
+            | Self::NxPart
+            | Self::CreoPart
+            | Self::CatiaPart => Carries::ExactSolids,
+            Self::CreoView | Self::UsdBinary => Carries::SceneWithMaterials,
             Self::Igx => Carries::Everything,
         }
     }
@@ -293,7 +410,9 @@ pub fn detect(head: &[u8], path: Option<&Path>) -> Result<Detection> {
             detail: if extension.is_empty() {
                 "no recognised signature and no extension to fall back on".into()
             } else {
-                format!("no recognised signature, and `.{extension}` is not a format this build knows")
+                format!(
+                    "no recognised signature, and `.{extension}` is not a format this build knows"
+                )
             },
         }),
     }
@@ -337,6 +456,21 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
     if head.starts_with(b"ISO-10303-21") {
         return certain(Format::Step, "starts with the ISO 10303-21 header");
     }
+    if head.starts_with(b"PXR-USDC") {
+        return certain(Format::UsdBinary, "starts with the USD crate magic");
+    }
+    if head.starts_with(b"3D Geometry File Format ") {
+        return certain(Format::Rhino, "starts with the openNURBS file header");
+    }
+    if head.starts_with(b"ACIS BinaryFile") {
+        return certain(Format::Sat, "starts with the ACIS binary header");
+    }
+    if is_iges(head) {
+        return certain(
+            Format::Iges,
+            "80-column records with an IGES start-section marker",
+        );
+    }
     if head.starts_with(b"OFF") || head.starts_with(b"COFF") {
         return certain(Format::Off, "starts with the OFF magic word");
     }
@@ -357,7 +491,11 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
     // when the whole file is in `head` that identity settles it. (From
     // `detect_path` only the first kilobyte is, and the ASCII importer applies
     // the same test to the full bytes.)
-    if text.trim_start_matches('\u{FEFF}').trim_start().starts_with("solid") {
+    if text
+        .trim_start_matches('\u{FEFF}')
+        .trim_start()
+        .starts_with("solid")
+    {
         if crate::stl::is_binary_sized(head) {
             return certain(
                 Format::StlBinary,
@@ -397,12 +535,25 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
     None
 }
 
+/// IGES is 80-column records whose column 73 names the section; a file opens
+/// in its Start section (`S`), or Global (`G`) when the Start is empty, and
+/// columns 74–80 number the record. No other format here looks like that.
+fn is_iges(head: &[u8]) -> bool {
+    let Some(end) = head.iter().position(|&b| b == b'\n') else {
+        return false;
+    };
+    let line = head[..end].strip_suffix(b"\r").unwrap_or(&head[..end]);
+    line.len() == 80
+        && matches!(line[72], b'S' | b'G')
+        && line[73..].iter().all(|b| b.is_ascii_digit() || *b == b' ')
+        && line[79].is_ascii_digit()
+}
+
 /// Detect the format of a file on disk, reading only its head.
 pub fn detect_path(path: &Path) -> Result<Detection> {
     use std::io::Read;
 
-    let mut file =
-        std::fs::File::open(path).map_err(|e| IronError::io("opening", path, e))?;
+    let mut file = std::fs::File::open(path).map_err(|e| IronError::io("opening", path, e))?;
     let mut head = vec![0u8; SNIFF_BYTES];
     let read = file
         .read(&mut head)

@@ -89,7 +89,9 @@ impl Quadric {
         // Singular whenever the planes are parallel or collinear — a vertex in
         // the middle of a flat region, which is exactly the common case. The
         // caller falls back to a point on the edge, which is correct there.
-        self.a.try_inverse(1e-12).map(|inverse| -inverse.transform(self.b))
+        self.a
+            .try_inverse(1e-12)
+            .map(|inverse| -inverse.transform(self.b))
     }
 }
 
@@ -131,10 +133,7 @@ impl Ord for Candidate {
         // collapse is wanted first. NaN sorts last rather than panicking; a NaN
         // cost means a degenerate face, and those should be collapsed last if
         // at all.
-        other
-            .cost
-            .partial_cmp(&self.cost)
-            .unwrap_or(Ordering::Less)
+        other.cost.partial_cmp(&self.cost).unwrap_or(Ordering::Less)
     }
 }
 
@@ -184,10 +183,7 @@ impl DecimationReport {
 /// Returns what it achieved, which may be short of the target: a collapse that
 /// would fold the surface over itself is rejected, and a mesh can run out of
 /// legal collapses before it runs out of faces.
-pub fn quadric_decimate(
-    mesh: &mut Mesh<f64>,
-    target_faces: usize,
-) -> Result<DecimationReport> {
+pub fn quadric_decimate(mesh: &mut Mesh<f64>, target_faces: usize) -> Result<DecimationReport> {
     let mut work = mesh.triangulated();
     let faces_before = work.num_faces();
     if target_faces == 0 {
@@ -288,9 +284,14 @@ pub fn quadric_decimate(
     let mut incidence = Incidence::build(&work);
     let mut queue = BinaryHeap::new();
     for (edge, _) in adjacency.edges() {
-        if let Some(candidate) =
-            evaluate(&work, &quadrics, &surface_quadrics, &version, edge.a, edge.b)
-        {
+        if let Some(candidate) = evaluate(
+            &work,
+            &quadrics,
+            &surface_quadrics,
+            &version,
+            edge.a,
+            edge.b,
+        ) {
             queue.push(candidate);
         }
     }
@@ -349,17 +350,18 @@ pub fn quadric_decimate(
         // Re-queue the edges around the surviving vertex, whose costs have
         // changed now that its quadric has grown.
         for neighbour in neighbours_of(&work, &representative, &incidence, candidate.a) {
-            if neighbour != candidate.a && alive[neighbour as usize] {
-                if let Some(next) = evaluate(
+            if neighbour != candidate.a
+                && alive[neighbour as usize]
+                && let Some(next) = evaluate(
                     &work,
                     &quadrics,
                     &surface_quadrics,
                     &version,
                     candidate.a,
                     neighbour,
-                ) {
-                    queue.push(next);
-                }
+                )
+            {
+                queue.push(next);
             }
         }
     }
@@ -402,10 +404,11 @@ fn evaluate(
     // without discarding the genuine minima.
     let reach = (pb - pa).length().max(1e-12) * 4.0;
     let mut candidates = [pa, pb, midpoint, midpoint];
-    if let Some(v) = combined.minimiser() {
-        if v.is_finite() && (v - midpoint).length() <= reach {
-            candidates[3] = v;
-        }
+    if let Some(v) = combined.minimiser()
+        && v.is_finite()
+        && (v - midpoint).length() <= reach
+    {
+        candidates[3] = v;
     }
 
     let target = candidates
@@ -530,9 +533,7 @@ fn faces_using_both(
             let mut distinct = corners.clone();
             distinct.sort_unstable();
             distinct.dedup();
-            distinct.len() == corners.len()
-                && corners.contains(&a)
-                && corners.contains(&b)
+            distinct.len() == corners.len() && corners.contains(&a) && corners.contains(&b)
         })
         .count()
 }
@@ -581,7 +582,13 @@ fn would_fold(
         let before: Vec<Vec3<f64>> = corners.iter().map(|i| mesh.position(*i)).collect();
         let after: Vec<Vec3<f64>> = corners
             .iter()
-            .map(|i| if *i == a || *i == b { target } else { mesh.position(*i) })
+            .map(|i| {
+                if *i == a || *i == b {
+                    target
+                } else {
+                    mesh.position(*i)
+                }
+            })
             .collect();
 
         let normal_before = (before[1] - before[0]).cross(before[2] - before[0]);
@@ -748,7 +755,11 @@ pub fn cluster_decimate(mesh: &mut Mesh<f64>, divisions: usize) -> Result<Decima
 /// Clustering rather than quadric decimation, because a pyramid is built over
 /// tiles of a model that does not fit in memory, and clustering needs neither
 /// the whole mesh nor its connectivity.
-pub fn lod_pyramid(mesh: &Mesh<f64>, levels: usize, base_divisions: usize) -> Result<Vec<Mesh<f64>>> {
+pub fn lod_pyramid(
+    mesh: &Mesh<f64>,
+    levels: usize,
+    base_divisions: usize,
+) -> Result<Vec<Mesh<f64>>> {
     if base_divisions == 0 {
         return Err(IronError::invalid_parameter(
             "base_divisions",

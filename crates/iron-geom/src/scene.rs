@@ -166,10 +166,10 @@ impl<S: Scalar> Scene<S> {
 
     /// Add a node, optionally under a parent. Returns its index.
     pub fn add(&mut self, node: Node<S>, parent: Option<usize>) -> Result<usize> {
-        if let Some(p) = parent {
-            if p >= self.nodes.len() {
-                return Err(IronError::not_found("node", p));
-            }
+        if let Some(p) = parent
+            && p >= self.nodes.len()
+        {
+            return Err(IronError::not_found("node", p));
         }
         let index = self.nodes.len();
         let mut node = node;
@@ -245,8 +245,7 @@ impl<S: Scalar> Scene<S> {
     /// Visit every node depth-first from the roots, with its depth.
     pub fn walk(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
-        let mut stack: Vec<(usize, usize)> =
-            self.roots.iter().rev().map(|r| (*r, 0)).collect();
+        let mut stack: Vec<(usize, usize)> = self.roots.iter().rev().map(|r| (*r, 0)).collect();
         let mut visited = vec![false; self.nodes.len()];
 
         while let Some((index, depth)) = stack.pop() {
@@ -439,7 +438,10 @@ mod tests {
         scene.transform_roots(&Mat4::from_scale(Vec3::splat(100.0)));
 
         let world = scene.world_transform(child).transform_point(Vec3::zero());
-        assert!((world - Vec3::new(100.0, 100.0, 0.0)).length() < 1e-9, "{world:?}");
+        assert!(
+            (world - Vec3::new(100.0, 100.0, 0.0)).length() < 1e-9,
+            "{world:?}"
+        );
         scene.validate().unwrap();
     }
 

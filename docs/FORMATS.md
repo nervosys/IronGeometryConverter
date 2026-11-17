@@ -21,6 +21,18 @@ traps are.
 | XYZ | yes | yes | — | — | points, inferred columns |
 | PCD (ASCII) | yes | yes | — | — | points with declared fields |
 | IGX | yes | yes | yes | yes | everything, tiled |
+| IGES | yes | — | mm | yes | exact solids, meshed on read |
+| ACIS (`.sat` `.sab` `.smt` `.smb`) | yes | — | mm | yes | exact solids, meshed on read |
+| Rhino (`.3dm`) | yes | — | mm | yes | exact solids, meshed on read |
+| SolidWorks (`.sldprt`) | yes | — | mm | yes | exact solids, meshed on read |
+| CATIA V5 (`.CATPart`) | yes | — | mm | yes | exact solids, meshed on read |
+| Siemens NX (`.prt`) | yes | — | mm | yes | display meshes where exact geometry is not decoded |
+| PTC Creo (`.prt`) | yes | — | mm | yes | display meshes where exact geometry is not decoded |
+| Inventor (`.ipt` `.iam`) | yes | — | mm | yes | exact solids, meshed on read |
+| Fusion 360 (`.f3d` `.f3z`) | yes | — | mm | yes | exact solids, meshed on read |
+| FreeCAD (`.FCStd`) | yes | — | mm | yes | exact solids, meshed on read |
+| Creo View (`.pvz`) | yes | — | mm | yes | scene with display meshes |
+| USD binary (`.usdc` `.usdz`) | yes | — | mm | yes | scene |
 
 `iron formats` prints this from the live registry, so it is never out of date.
 
@@ -170,9 +182,10 @@ written.
 Exported meshes carry `subdivisionScheme = "none"`. Without it USD renderers
 subdivide them, and a CAD part arrives visibly rounded off at every edge.
 
-Binary `.usdc` is not implemented: it is a versioned, compressed,
-internal-layout format with no published stable specification, and approximating
-it would produce files that appear to work and then fail inside the runtime.
+Binary `.usdc` and packaged `.usdz` are read, not written, through cadmpeg;
+see [native CAD formats](#native-cad-formats). Writing them is not implemented:
+the crate format is versioned and compressed, and an approximation would
+produce files that appear to work and then fail inside the runtime.
 
 ### STEP
 
@@ -214,6 +227,57 @@ The engine's own tiled container. The manifest sits at the front, so a reader
 knows the model's bounds, unit, tile count and each tile's position in space
 before fetching any payload. See [ARCHITECTURE.md](ARCHITECTURE.md) for why
 tiles are self-contained and what that costs.
+
+### Native CAD formats
+
+IGES, ACIS, Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
+Fusion 360, FreeCAD, Creo View and binary USD are read through
+[cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
+`native-cad` feature of `iron-formats`. Most of these formats are proprietary
+and undocumented; cadmpeg decodes them under clean-room rules, from legally
+possessed files and public documentation, never from vendor SDKs. Building with
+`--no-default-features` drops the dependency; the formats are still recognised
+and named, and reading one says no reader is built in.
+
+What arrives:
+
+| cadmpeg model | Document |
+|---|---|
+| a body | one mesh, tessellated face by face and welded at shared edge samples, so a solid is closed and has a volume |
+| a body's placement and colour | applied to the mesh; colour as a linear `Material` |
+| a product occurrence | a scene node with its placement relative to its container, and a child per body |
+| a part used by several occurrences | one mesh, several nodes |
+| a reference to another file | a node with `external_reference` metadata; not followed |
+| a body with no decodable exact geometry | the display tessellation the CAD system saved, if any |
+| each reported loss | an `import_cad_loss` provenance record (the first 25) |
+
+Units are always millimetres: cadmpeg normalises every format to them, so the
+file's own unit is honoured and `assume_frame` is not consulted. The document's
+metadata records `cad_format` (what the contents turned out to be) and
+`cad_support_level` (cadmpeg's L0–L9 rating for that format).
+
+**The extension proposes; the contents decide.** `.prt` is offered to both the
+NX and the Creo decoders, and a file whose bytes belong to another format is
+read as that format, with a provenance record saying so. IGES, Rhino, ACIS
+binary and USD crate files are recognised from their first bytes alone.
+
+**Support varies by format**, because the decoders are at different stages.
+At 0.6.12, cadmpeg rates IGES L9 and STEP L8; Fusion 360 and FreeCAD L5;
+CATIA, Inventor, SolidWorks, Creo View and ACIS L3; Rhino and USD L2; NX and
+Creo L1. A file that opens but yields nothing meshable is refused with an error
+naming the format and level reached, rather than returned empty. STEP itself
+stays with the engine's own reader, which keeps exact analytic surfaces in its
+B-rep.
+
+**Read-only.** cadmpeg's encoders start from an exact B-rep, and the engine's
+documents are meshes; writing a SolidWorks or CATIA file from triangles would
+be a different project.
+
+**Containment.** These decoders are third-party code parsing undocumented
+binaries. Each decode runs on its own thread with a 64 MiB stack inside
+`catch_unwind`, so a decoder panic becomes an error rather than a crashed host.
+An abort — allocation failure, or a stack overflow beyond that depth — cannot be
+caught in-process; for hostile input, run the conversion in a separate process.
 
 ## Conversion warnings
 

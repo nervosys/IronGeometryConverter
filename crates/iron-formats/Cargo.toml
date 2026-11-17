@@ -16,3 +16,18 @@ iron-ops.workspace = true
 iron-store.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
+cadmpeg-core = { workspace = true, optional = true }
+cadmpeg-ir = { workspace = true, optional = true }
+cadmpeg-registry = { workspace = true, optional = true }
+cadmpeg-tessellate = { workspace = true, optional = true }
+
+[features]
+# On by default: reading the native formats of the CAD systems this engine sits
+# between is the point of it. Off, the formats are still named and detected,
+# and reading one says this build cannot.
+default = ["native-cad"]
+native-cad = ["dep:cadmpeg-core", "dep:cadmpeg-ir", "dep:cadmpeg-registry", "dep:cadmpeg-tessellate"]
+
+[dev-dependencies]
+# The example cube the native-CAD tests encode into real IGES and Rhino files.
+cadmpeg-ir = { workspace = true, features = ["examples"] }

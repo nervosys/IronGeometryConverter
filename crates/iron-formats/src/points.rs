@@ -94,7 +94,11 @@ fn split_lines(text: &str) -> impl Iterator<Item = &str> {
         let current = rest?;
         match current.find(['\r', '\n']) {
             Some(end) => {
-                let skip = if current[end..].starts_with("\r\n") { 2 } else { 1 };
+                let skip = if current[end..].starts_with("\r\n") {
+                    2
+                } else {
+                    1
+                };
                 rest = Some(&current[end + skip..]);
                 Some(&current[..end])
             }
@@ -130,11 +134,12 @@ impl Importer for XyzImporter {
             // A lone integer cannot be a point (that needs three coordinates),
             // so on the first line it is the count some exporters put there.
             let is_first = std::mem::take(&mut first_content);
-            if is_first && content.bytes().all(|b| b.is_ascii_digit()) {
-                if let Ok(count) = content.parse::<usize>() {
-                    declared = Some((number + 1, count));
-                    continue;
-                }
+            if is_first
+                && content.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(count) = content.parse::<usize>()
+            {
+                declared = Some((number + 1, count));
+                continue;
             }
             let values: std::result::Result<Vec<f64>, _> = content
                 .split(|c: char| c.is_whitespace() || c == ',')
@@ -171,17 +176,17 @@ impl Importer for XyzImporter {
                 "the file contains no point rows",
             ));
         }
-        if let Some((line, count)) = declared {
-            if count != rows.len() {
-                return Err(IronError::parse(
-                    "xyz",
-                    Location::Line(line),
-                    format!(
-                        "the first line declares {count} points, but the file carries {}",
-                        rows.len()
-                    ),
-                ));
-            }
+        if let Some((line, count)) = declared
+            && count != rows.len()
+        {
+            return Err(IronError::parse(
+                "xyz",
+                Location::Line(line),
+                format!(
+                    "the first line declares {count} points, but the file carries {}",
+                    rows.len()
+                ),
+            ));
         }
 
         let columns = rows[0].1.len();
@@ -230,7 +235,9 @@ impl Importer for XyzImporter {
                     names::NORMAL,
                     Domain::Vertex,
                     AttributeData::Vec3(
-                        rows.iter().map(|(_, r)| Vec3::new(r[3], r[4], r[5])).collect(),
+                        rows.iter()
+                            .map(|(_, r)| Vec3::new(r[3], r[4], r[5]))
+                            .collect(),
                     ),
                 );
             }
@@ -251,7 +258,9 @@ impl Importer for XyzImporter {
                     names::NORMAL,
                     Domain::Vertex,
                     AttributeData::Vec3(
-                        rows.iter().map(|(_, r)| Vec3::new(r[6], r[7], r[8])).collect(),
+                        rows.iter()
+                            .map(|(_, r)| Vec3::new(r[6], r[7], r[8]))
+                            .collect(),
                     ),
                 );
             }
@@ -288,7 +297,10 @@ fn finish_cloud(
     let mut node = Node::new(name);
     node.geometry.push(GeometryRef::PointCloud(id));
     document.scene.add(node, None)?;
-    document.record(operation, format!("{count} points, columns read as `{detail}`"));
+    document.record(
+        operation,
+        format!("{count} points, columns read as `{detail}`"),
+    );
     Ok(document)
 }
 
@@ -658,7 +670,11 @@ mod tests {
     #[test]
     fn the_inferred_layout_is_recorded_so_a_caller_can_check_it() {
         let doc = read_xyz("0 0 0 0.5\n1 0 0 0.9\n").unwrap();
-        let entry = doc.provenance.iter().find(|e| e.operation == "import_xyz").unwrap();
+        let entry = doc
+            .provenance
+            .iter()
+            .find(|e| e.operation == "import_xyz")
+            .unwrap();
         assert!(entry.detail.contains("intensity"), "{}", entry.detail);
     }
 
@@ -677,10 +693,8 @@ mod tests {
 
     #[test]
     fn an_xyz_round_trip_preserves_the_points() {
-        let cloud = PointCloud::from_points(vec![
-            Vec3::new(1.0, 2.0, 3.0),
-            Vec3::new(-4.0, 5.5, 6.25),
-        ]);
+        let cloud =
+            PointCloud::from_points(vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(-4.0, 5.5, 6.25)]);
         let mut doc = Document::new(CoordinateFrame::UNITLESS_Z_UP);
         let id = doc.add_cloud(cloud);
         let mut node = Node::new("cloud");
@@ -770,9 +784,7 @@ mod tests {
         doc.scene.add(node, None).unwrap();
 
         let bytes = PcdExporter.write(&doc, &ExportContext::default()).unwrap();
-        let back = PcdImporter
-            .read(&bytes, &ImportContext::default())
-            .unwrap();
+        let back = PcdImporter.read(&bytes, &ImportContext::default()).unwrap();
         assert_eq!(back.clouds[0].positions, doc.clouds[0].positions);
     }
 }

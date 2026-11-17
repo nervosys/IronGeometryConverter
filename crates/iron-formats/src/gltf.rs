@@ -66,8 +66,7 @@
 use crate::format::Format;
 use crate::registry::{ExportContext, Exporter, ImportContext, Importer};
 use iron_core::{
-    CoordinateFrame, EntityId, IronError, Location, Mat4, Quat, Result, Transform, Vec2, Vec3,
-    Vec4,
+    CoordinateFrame, EntityId, IronError, Location, Mat4, Quat, Result, Transform, Vec2, Vec3, Vec4,
 };
 use iron_geom::attribute::{AttributeData, AttributeSet, Domain, names};
 use iron_geom::{Document, GeometryRef, Material, Mesh, Node, PointCloud};
@@ -313,7 +312,10 @@ fn split_glb(bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
         return Err(IronError::parse(
             "glb",
             Location::Byte(8),
-            format!("the header declares {total} bytes but the file is {}", bytes.len()),
+            format!(
+                "the header declares {total} bytes but the file is {}",
+                bytes.len()
+            ),
         ));
     }
 
@@ -327,13 +329,16 @@ fn split_glb(bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
         let kind = u32::from_le_bytes([bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7]]);
         at += 8;
-        let end = at.checked_add(length).filter(|end| *end <= bytes.len()).ok_or_else(|| {
-            IronError::parse(
-                "glb",
-                Location::Byte(at),
-                "a chunk claims to extend past the end of the file",
-            )
-        })?;
+        let end = at
+            .checked_add(length)
+            .filter(|end| *end <= bytes.len())
+            .ok_or_else(|| {
+                IronError::parse(
+                    "glb",
+                    Location::Byte(at),
+                    "a chunk claims to extend past the end of the file",
+                )
+            })?;
         if first && kind != CHUNK_JSON {
             return Err(IronError::parse(
                 "glb",
@@ -360,16 +365,14 @@ fn split_glb(bytes: &[u8]) -> Result<(Value, Option<Vec<u8>>)> {
         at = end.div_ceil(4) * 4;
     }
 
-    let json = json.ok_or_else(|| {
-        IronError::parse("glb", Location::Unknown, "the file has no JSON chunk")
-    })?;
+    let json = json
+        .ok_or_else(|| IronError::parse("glb", Location::Unknown, "the file has no JSON chunk"))?;
     Ok((json, binary))
 }
 
 /// Decode standard base64, for `data:` buffer URIs.
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut lookup = [255u8; 256];
     for (i, c) in TABLE.iter().enumerate() {
         lookup[*c as usize] = i as u8;
@@ -398,8 +401,7 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 
 /// Encode standard base64.
 fn encode_base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b = [
@@ -439,7 +441,11 @@ impl Assets {
         let component = accessor["componentType"]
             .as_u64()
             .and_then(ComponentType::from_code)
-            .ok_or_else(|| bad(format!("accessor {index} has an unrecognised componentType")))?;
+            .ok_or_else(|| {
+                bad(format!(
+                    "accessor {index} has an unrecognised componentType"
+                ))
+            })?;
         let layout = layout(kind, component)
             .ok_or_else(|| bad(format!("accessor {index} has unrecognised type `{kind}`")))?;
         let width = layout.offsets.len();
@@ -475,7 +481,9 @@ impl Assets {
             }
             Some(view) => {
                 let view = view.as_u64().ok_or_else(|| {
-                    bad(format!("accessor {index} has a bufferView that is not an index"))
+                    bad(format!(
+                        "accessor {index} has a bufferView that is not an index"
+                    ))
                 })?;
                 let offset = accessor["byteOffset"].as_u64().unwrap_or(0);
                 self.read_view(index, view, offset, count, &layout, component, true)?
@@ -555,7 +563,9 @@ impl Assets {
                     ))
                 })?
         };
-        let fits_view = extra.checked_add(span).is_some_and(|end| end <= view_length);
+        let fits_view = extra
+            .checked_add(span)
+            .is_some_and(|end| end <= view_length);
         let fits_buffer = view_offset
             .checked_add(view_length)
             .is_some_and(|end| end <= buffer.len());
@@ -614,9 +624,11 @@ impl Assets {
                     "accessor {owner}'s sparse indices are not an unsigned integer type"
                 ))
             })?;
-        let index_view = indices["bufferView"]
-            .as_u64()
-            .ok_or_else(|| bad(format!("accessor {owner}'s sparse indices have no bufferView")))?;
+        let index_view = indices["bufferView"].as_u64().ok_or_else(|| {
+            bad(format!(
+                "accessor {owner}'s sparse indices have no bufferView"
+            ))
+        })?;
         let positions = self.read_view(
             owner,
             index_view,
@@ -631,9 +643,11 @@ impl Assets {
         )?;
 
         let replacement = &sparse["values"];
-        let value_view = replacement["bufferView"]
-            .as_u64()
-            .ok_or_else(|| bad(format!("accessor {owner}'s sparse values have no bufferView")))?;
+        let value_view = replacement["bufferView"].as_u64().ok_or_else(|| {
+            bad(format!(
+                "accessor {owner}'s sparse values have no bufferView"
+            ))
+        })?;
         let substitutes = self.read_view(
             owner,
             value_view,
@@ -709,19 +723,19 @@ fn check_version(json: &Value) -> Result<()> {
         let mut parts = text.split('.');
         Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
     };
-    let (major, _) =
-        parse(version).ok_or_else(|| bad(format!("asset.version `{version}` is not MAJOR.MINOR")))?;
+    let (major, _) = parse(version)
+        .ok_or_else(|| bad(format!("asset.version `{version}` is not MAJOR.MINOR")))?;
     if major != 2 {
         return Err(IronError::refused(format!(
             "this is glTF {version}; only glTF 2.x is read, and 1.0 is a different format rather than an older edition of this one"
         )));
     }
-    if let Some(minimum) = json["asset"]["minVersion"].as_str() {
-        if parse(minimum).is_some_and(|v| v > (2, 0)) {
-            return Err(IronError::refused(format!(
-                "the file needs a reader for glTF {minimum} or later; this one implements 2.0"
-            )));
-        }
+    if let Some(minimum) = json["asset"]["minVersion"].as_str()
+        && parse(minimum).is_some_and(|v| v > (2, 0))
+    {
+        return Err(IronError::refused(format!(
+            "the file needs a reader for glTF {minimum} or later; this one implements 2.0"
+        )));
     }
     Ok(())
 }
@@ -732,7 +746,12 @@ fn check_extensions(json: &Value) -> Result<Vec<String>> {
     let listed = |key: &str| -> Vec<String> {
         json[key]
             .as_array()
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let missing: Vec<String> = listed("extensionsRequired")
@@ -778,7 +797,9 @@ fn resolve_buffers(
                     return Err(bad(format!("buffer {i} has a data URI that is not base64")));
                 }
                 buffers.push(decode_base64(payload).ok_or_else(|| {
-                    bad(format!("buffer {i} has a data URI that is not valid base64"))
+                    bad(format!(
+                        "buffer {i} has a data URI that is not valid base64"
+                    ))
                 })?);
             }
             Some(uri) => {
@@ -851,7 +872,8 @@ fn read_attributes(
         }
         let index = json_usize(accessor)
             .ok_or_else(|| bad(format!("attribute {key} does not name an accessor")))?;
-        let parsed_set = |prefix: &str| key.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok());
+        let parsed_set =
+            |prefix: &str| key.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok());
 
         let (name, widths, colour): (String, &[usize], bool) = if key == "NORMAL" {
             (names::NORMAL.into(), &[3], false)
@@ -866,7 +888,11 @@ fn read_attributes(
             // glTF; the engine's own names do not. One underscore is removed,
             // and the writer adds one, so the mapping is a bijection — except
             // that a name which would collide with a semantic keeps it.
-            let name = if is_semantic_name(custom) { key.clone() } else { custom.to_string() };
+            let name = if is_semantic_name(custom) {
+                key.clone()
+            } else {
+                custom.to_string()
+            };
             (name, &[1, 2, 3, 4], false)
         } else {
             // JOINTS_n and WEIGHTS_n index a skin this engine does not model.
@@ -925,7 +951,7 @@ fn assemble(mode: u64, list: &[u32]) -> (Vec<u32>, usize) {
             }
         }
         _ => {
-            for t in list.chunks_exact(3) {
+            for t in list.as_chunks::<3>().0 {
                 out.extend_from_slice(t);
             }
         }
@@ -966,7 +992,10 @@ fn read_material(
     // values this reader interprets win a name clash.
     if let Some(extras) = entry["extras"].as_object() {
         for (k, v) in extras {
-            let text = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+            let text = v
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string());
             material.extras.insert(k.clone(), text);
         }
     }
@@ -992,7 +1021,9 @@ fn read_material(
     // makes a light-emitting surface brighter than white. The engine's value is
     // the product, so it is folded in here and split back out by the writer.
     let extensions = &entry["extensions"];
-    if let Some(strength) = extensions["KHR_materials_emissive_strength"]["emissiveStrength"].as_f64() {
+    if let Some(strength) =
+        extensions["KHR_materials_emissive_strength"]["emissiveStrength"].as_f64()
+    {
         for e in &mut material.emissive {
             *e *= strength as f32;
         }
@@ -1006,7 +1037,9 @@ fn read_material(
         material.extras.insert("alpha_mode".into(), mode.into());
         if mode == "MASK" {
             let cutoff = entry["alphaCutoff"].as_f64().unwrap_or(0.5);
-            material.extras.insert("alpha_cutoff".into(), cutoff.to_string());
+            material
+                .extras
+                .insert("alpha_cutoff".into(), cutoff.to_string());
         }
     }
 
@@ -1029,14 +1062,26 @@ fn read_material(
             None => {}
         }
         if let Some(set) = info["texCoord"].as_u64().filter(|n| *n != 0) {
-            material.extras.insert(format!("{slot}_texcoord"), set.to_string());
+            material
+                .extras
+                .insert(format!("{slot}_texcoord"), set.to_string());
         }
     }
-    if let Some(scale) = entry["normalTexture"]["scale"].as_f64().filter(|s| *s != 1.0) {
-        material.extras.insert("normal_scale".into(), scale.to_string());
+    if let Some(scale) = entry["normalTexture"]["scale"]
+        .as_f64()
+        .filter(|s| *s != 1.0)
+    {
+        material
+            .extras
+            .insert("normal_scale".into(), scale.to_string());
     }
-    if let Some(strength) = entry["occlusionTexture"]["strength"].as_f64().filter(|s| *s != 1.0) {
-        material.extras.insert("occlusion_strength".into(), strength.to_string());
+    if let Some(strength) = entry["occlusionTexture"]["strength"]
+        .as_f64()
+        .filter(|s| *s != 1.0)
+    {
+        material
+            .extras
+            .insert("occlusion_strength".into(), strength.to_string());
     }
     material
 }
@@ -1088,8 +1133,11 @@ fn read_shared(
     let mut mesh = Mesh::from_triangles(positions, triangles);
     mesh.name = name.to_string();
     mesh.attributes = attributes;
-    mesh.attributes
-        .set(names::MATERIAL, Domain::Face, AttributeData::Int(face_material));
+    mesh.attributes.set(
+        names::MATERIAL,
+        Domain::Face,
+        AttributeData::Int(face_material),
+    );
     mesh.validate()?;
     Ok(Primitive {
         geometry: GeometryRef::Mesh(document.add_mesh(mesh)),
@@ -1117,7 +1165,11 @@ struct Omissions {
 
 impl Importer for GltfImporter {
     fn format(&self) -> Format {
-        if self.binary { Format::Glb } else { Format::Gltf }
+        if self.binary {
+            Format::Glb
+        } else {
+            Format::Gltf
+        }
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
@@ -1154,7 +1206,12 @@ impl Importer for GltfImporter {
             .collect();
 
         let mut material_ids = Vec::new();
-        for (i, entry) in json["materials"].as_array().into_iter().flatten().enumerate() {
+        for (i, entry) in json["materials"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let material = read_material(json, &images, entry, i, &mut omitted.embedded_images);
             material_ids.push(document.add_material(material));
         }
@@ -1168,7 +1225,10 @@ impl Importer for GltfImporter {
                 .as_str()
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("mesh{mesh_index}"));
-            let list = entry["primitives"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+            let list = entry["primitives"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             let mut placed = Vec::new();
 
             // Primitives that share every vertex attribute are one surface
@@ -1214,7 +1274,10 @@ impl Importer for GltfImporter {
                 let (attributes, unread) =
                     read_attributes(&assets, &primitive["attributes"], positions.len())?;
                 omitted.unread_attributes.extend(unread);
-                if primitive["targets"].as_array().is_some_and(|t| !t.is_empty()) {
+                if primitive["targets"]
+                    .as_array()
+                    .is_some_and(|t| !t.is_empty())
+                {
                     omitted.morph_targets += 1;
                 }
 
@@ -1403,7 +1466,9 @@ fn build_nodes(
         roots.iter().rev().map(|r| (*r, None, 0)).collect();
 
     while let Some((index, parent, depth)) = stack.pop() {
-        let entry = nodes.get(index).ok_or_else(|| IronError::not_found("node", index))?;
+        let entry = nodes
+            .get(index)
+            .ok_or_else(|| IronError::not_found("node", index))?;
         if visited[index] {
             omitted.revisited_nodes += 1;
             continue;
@@ -1423,7 +1488,10 @@ fn build_nodes(
         node.transform = node_transform(entry);
         if let Some(extras) = entry["extras"].as_object() {
             for (k, v) in extras {
-                let text = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+                let text = v
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| v.to_string());
                 node.metadata.insert(k.clone(), text);
             }
         }
@@ -1436,7 +1504,9 @@ fn build_nodes(
         let mut groups: Vec<(Option<EntityId>, Vec<GeometryRef>)> = Vec::new();
         if let Some(mesh) = json_usize(&entry["mesh"]).and_then(|m| mesh_primitives.get(m)) {
             for primitive in mesh {
-                let material = primitive.material.and_then(|m| material_ids.get(m).copied());
+                let material = primitive
+                    .material
+                    .and_then(|m| material_ids.get(m).copied());
                 match groups.iter_mut().find(|(m, _)| *m == material) {
                     Some((_, list)) => list.push(primitive.geometry),
                     None => groups.push((material, vec![primitive.geometry])),
@@ -1444,11 +1514,9 @@ fn build_nodes(
             }
         }
         let split = groups.len() > 1;
-        if !split {
-            if let Some((material, geometry)) = groups.pop() {
-                node.material = material;
-                node.geometry = geometry;
-            }
+        if !split && let Some((material, geometry)) = groups.pop() {
+            node.material = material;
+            node.geometry = geometry;
         }
 
         let placed = document.scene.add(node, parent)?;
@@ -1546,15 +1614,15 @@ fn percent_decode(text: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 3 <= bytes.len() {
-            if let Some(v) = std::str::from_utf8(&bytes[i + 1..i + 3])
+        if bytes[i] == b'%'
+            && i + 3 <= bytes.len()
+            && let Some(v) = std::str::from_utf8(&bytes[i + 1..i + 3])
                 .ok()
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
-            {
-                out.push(v);
-                i += 3;
-                continue;
-            }
+        {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -1615,7 +1683,7 @@ impl Payload {
     fn view(&mut self, bytes: &[u8], target: u32) -> usize {
         // Accessor byte offsets must be aligned to their component size;
         // padding each view to four bytes satisfies every type used here.
-        while self.buffer.len() % 4 != 0 {
+        while !self.buffer.len().is_multiple_of(4) {
             self.buffer.push(0);
         }
         let offset = self.buffer.len();
@@ -1723,10 +1791,16 @@ fn channels(attributes: &AttributeSet<f64>, sizes: &[(Domain, usize)]) -> Vec<Ch
             (n, 3) if n == names::NORMAL => out.push(channel("NORMAL".into())),
             (n, 4) if n == names::TANGENT => out.push(channel("TANGENT".into())),
             (n, 2) if set_number(n, names::UV).is_some() => {
-                uv_sets.insert(set_number(n, names::UV).unwrap_or(0), channel(n.to_string()));
+                uv_sets.insert(
+                    set_number(n, names::UV).unwrap_or(0),
+                    channel(n.to_string()),
+                );
             }
             (n, 3 | 4) if set_number(n, names::COLOR).is_some() => {
-                color_sets.insert(set_number(n, names::COLOR).unwrap_or(0), channel(n.to_string()));
+                color_sets.insert(
+                    set_number(n, names::COLOR).unwrap_or(0),
+                    channel(n.to_string()),
+                );
             }
             (n, _) => out.push(channel(format!("_{n}"))),
         }
@@ -1875,7 +1949,8 @@ fn cloud_parts(payload: &mut Payload, cloud: &PointCloud<f64>) -> Vec<Part> {
     let positions: Vec<f64> = cloud.positions.iter().flat_map(|p| p.c).collect();
     let mut attributes = json!({ "POSITION": payload.floats(&positions, 3, true) });
     for channel in channels(&cloud.attributes, &[(Domain::Vertex, cloud.len())]) {
-        attributes[&channel.semantic] = json!(payload.floats(&channel.values, channel.width, false));
+        attributes[&channel.semantic] =
+            json!(payload.floats(&channel.values, channel.width, false));
     }
     vec![Part {
         attributes,
@@ -1900,7 +1975,8 @@ impl TextureTable {
             return *t;
         }
         self.images.push(json!({ "uri": percent_encode(uri) }));
-        self.textures.push(json!({ "source": self.images.len() - 1 }));
+        self.textures
+            .push(json!({ "source": self.images.len() - 1 }));
         let t = self.textures.len() - 1;
         self.by_uri.insert(uri.to_string(), t);
         t
@@ -1952,7 +2028,11 @@ fn material_json(
         out["doubleSided"] = json!(true);
     }
     if let Some(mut info) = texture("normal") {
-        if let Some(scale) = material.extras.get("normal_scale").and_then(|s| s.parse::<f64>().ok()) {
+        if let Some(scale) = material
+            .extras
+            .get("normal_scale")
+            .and_then(|s| s.parse::<f64>().ok())
+        {
             info["scale"] = json!(scale);
         }
         out["normalTexture"] = info;
@@ -1994,17 +2074,15 @@ fn material_json(
         out["extensions"] = Value::Object(extensions);
     }
 
-    if let Some(mode @ ("MASK" | "BLEND")) = material.extras.get("alpha_mode").map(String::as_str)
-    {
+    if let Some(mode @ ("MASK" | "BLEND")) = material.extras.get("alpha_mode").map(String::as_str) {
         out["alphaMode"] = json!(mode);
-        if mode == "MASK" {
-            if let Some(cutoff) = material
+        if mode == "MASK"
+            && let Some(cutoff) = material
                 .extras
                 .get("alpha_cutoff")
                 .and_then(|s| s.parse::<f64>().ok())
-            {
-                out["alphaCutoff"] = json!(cutoff);
-            }
+        {
+            out["alphaCutoff"] = json!(cutoff);
         }
     }
 
@@ -2030,7 +2108,11 @@ fn insert_nonempty(root: &mut Value, key: &str, list: Vec<Value>) {
 
 impl Exporter for GltfExporter {
     fn format(&self) -> Format {
-        if self.binary { Format::Glb } else { Format::Gltf }
+        if self.binary {
+            Format::Glb
+        } else {
+            Format::Gltf
+        }
     }
 
     fn write(&self, document: &Document<f64>, _: &ExportContext) -> Result<Vec<u8>> {
@@ -2111,7 +2193,11 @@ impl Exporter for GltfExporter {
                     if let Some(i) = part.indices {
                         primitive["indices"] = json!(i);
                     }
-                    let material = if part.from_faces { part.material } else { node_material };
+                    let material = if part.from_faces {
+                        part.material
+                    } else {
+                        node_material
+                    };
                     if let Some(m) = material {
                         primitive["material"] = json!(m);
                     }
@@ -2211,7 +2297,7 @@ fn write_glb(json: &Value, binary: &[u8]) -> Result<Vec<u8>> {
         json_bytes.push(b' ');
     }
     let mut binary_bytes = binary.to_vec();
-    while binary_bytes.len() % 4 != 0 {
+    while !binary_bytes.len().is_multiple_of(4) {
         binary_bytes.push(0);
     }
 

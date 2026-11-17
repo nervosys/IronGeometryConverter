@@ -143,8 +143,12 @@ impl Step {
     pub fn describe(self) -> &'static str {
         match self {
             Self::Validate => "check that indices, attribute lengths and the scene graph are sound",
-            Self::WeldVertices => "merge coincident vertices, turning loose faces into a connected surface",
-            Self::RemoveDegenerates => "drop zero-area faces, which are the usual source of NaN normals",
+            Self::WeldVertices => {
+                "merge coincident vertices, turning loose faces into a connected surface"
+            }
+            Self::RemoveDegenerates => {
+                "drop zero-area faces, which are the usual source of NaN normals"
+            }
             Self::RemoveUnusedVertices => "drop vertices no face refers to",
             Self::Triangulate => "fan every polygon into triangles",
             Self::UnifyWinding => "make neighbouring faces agree about which side is outside",
@@ -152,7 +156,9 @@ impl Step {
             Self::FlipWinding => "reverse every face, for a consumer with the opposite convention",
             Self::GenerateVertexNormals => "compute smooth area-weighted per-vertex normals",
             Self::GenerateFaceNormals => "compute flat per-face normals",
-            Self::FlipTextureV => "flip the V texture coordinate between the two common conventions",
+            Self::FlipTextureV => {
+                "flip the V texture coordinate between the two common conventions"
+            }
             Self::PreTransformVertices => "bake the scene hierarchy into the vertex positions",
             Self::SplitComponents => "separate a multi-body mesh into one mesh per body",
             Self::OptimizeVertexOrder => "reorder vertices into first-use order for cache locality",
@@ -280,7 +286,11 @@ impl Pipeline {
                 effect: if before == frame {
                     String::new()
                 } else {
-                    format!("converted from {}, to {}", before.unit.name(), frame.unit.name())
+                    format!(
+                        "converted from {}, to {}",
+                        before.unit.name(),
+                        frame.unit.name()
+                    )
                 },
             });
         }
@@ -315,13 +325,12 @@ fn apply_step(step: Step, document: &mut Document<f64>) -> Result<String> {
             let placements = document.scene.flatten();
             let mut moved = 0usize;
             for (geometry, matrix) in &placements {
-                if let iron_geom::GeometryRef::Mesh(id) = geometry {
-                    if *matrix != iron_core::Mat4::identity() {
-                        if let Some(mesh) = document.mesh_mut(*id) {
-                            mesh.transform(matrix);
-                            moved += 1;
-                        }
-                    }
+                if let iron_geom::GeometryRef::Mesh(id) = geometry
+                    && *matrix != iron_core::Mat4::identity()
+                    && let Some(mesh) = document.mesh_mut(*id)
+                {
+                    mesh.transform(matrix);
+                    moved += 1;
                 }
             }
             for node in &mut document.scene.nodes {
@@ -378,7 +387,8 @@ fn apply_step(step: Step, document: &mut Document<f64>) -> Result<String> {
         Step::RemoveDegenerates => {
             let mut total = 0usize;
             for mesh in &mut document.meshes {
-                total += iron_ops::repair::remove_degenerate_faces(mesh, tolerance.linear_squared())?;
+                total +=
+                    iron_ops::repair::remove_degenerate_faces(mesh, tolerance.linear_squared())?;
             }
             Ok(count_effect(total, "dropped", "degenerate faces"))
         }
@@ -421,7 +431,11 @@ fn apply_step(step: Step, document: &mut Document<f64>) -> Result<String> {
                     total += 1;
                 }
             }
-            Ok(count_effect(total, "turned", "inside-out mesh(es) the right way out"))
+            Ok(count_effect(
+                total,
+                "turned",
+                "inside-out mesh(es) the right way out",
+            ))
         }
 
         Step::FlipWinding => {
@@ -435,26 +449,34 @@ fn apply_step(step: Step, document: &mut Document<f64>) -> Result<String> {
             for mesh in &mut document.meshes {
                 mesh.compute_vertex_normals();
             }
-            Ok(count_effect(document.meshes.len(), "computed normals for", "mesh(es)"))
+            Ok(count_effect(
+                document.meshes.len(),
+                "computed normals for",
+                "mesh(es)",
+            ))
         }
 
         Step::GenerateFaceNormals => {
             for mesh in &mut document.meshes {
                 mesh.compute_face_normals();
             }
-            Ok(count_effect(document.meshes.len(), "computed face normals for", "mesh(es)"))
+            Ok(count_effect(
+                document.meshes.len(),
+                "computed face normals for",
+                "mesh(es)",
+            ))
         }
 
         Step::FlipTextureV => {
             let mut flipped = 0usize;
             for mesh in &mut document.meshes {
-                if let Some(attribute) = mesh.attributes.get_mut(names::UV) {
-                    if let AttributeData::Vec2(values) = &mut attribute.data {
-                        for uv in values.iter_mut() {
-                            uv.c[1] = 1.0 - uv.c[1];
-                        }
-                        flipped += 1;
+                if let Some(attribute) = mesh.attributes.get_mut(names::UV)
+                    && let AttributeData::Vec2(values) = &mut attribute.data
+                {
+                    for uv in values.iter_mut() {
+                        uv.c[1] = 1.0 - uv.c[1];
                     }
+                    flipped += 1;
                 }
             }
             Ok(count_effect(flipped, "flipped V on", "mesh(es)"))
@@ -548,10 +570,7 @@ pub fn suggest(mesh: &Mesh<f64>) -> Vec<Step> {
     // Only when the solid really is inside-out. Suggesting it for every closed
     // mesh would make the suggestion meaningless — it would appear on geometry
     // that is already correct, and a reader would learn to ignore it.
-    if report.boundary_edges == 0
-        && report.non_manifold_edges == 0
-        && mesh.signed_volume() < 0.0
-    {
+    if report.boundary_edges == 0 && report.non_manifold_edges == 0 && mesh.signed_volume() < 0.0 {
         steps.push(Step::OrientOutward);
     }
     if report.components > 1 {
@@ -657,7 +676,10 @@ mod tests {
             doc.scene.nodes[0].transform,
             iron_core::Transform::identity()
         );
-        assert!((doc.bounds().center().x() - 10.0).abs() < 1e-12, "not applied twice");
+        assert!(
+            (doc.bounds().center().x() - 10.0).abs() < 1e-12,
+            "not applied twice"
+        );
     }
 
     #[test]
@@ -672,7 +694,9 @@ mod tests {
         let mut doc = Document::new(CoordinateFrame::CAD_MM);
         doc.add_mesh_node(combined, None).unwrap();
 
-        Pipeline::new([Step::SplitComponents]).apply(&mut doc).unwrap();
+        Pipeline::new([Step::SplitComponents])
+            .apply(&mut doc)
+            .unwrap();
         assert_eq!(doc.meshes.len(), 2);
         assert_eq!(doc.scene.len(), 2);
         doc.validate().unwrap();
@@ -691,7 +715,10 @@ mod tests {
         let area = mesh.surface_area();
         let volume = mesh.signed_volume();
 
-        assert!(optimize_vertex_order(&mut mesh), "this mesh is not in first-use order");
+        assert!(
+            optimize_vertex_order(&mut mesh),
+            "this mesh is not in first-use order"
+        );
         mesh.validate().unwrap();
         assert!((mesh.surface_area() - area).abs() < 1e-12);
         assert!((mesh.signed_volume() - volume).abs() < 1e-12);
@@ -716,7 +743,10 @@ mod tests {
         assert!((doc.meshes[0].attributes.vec2(names::UV).unwrap()[1].y() - 0.875).abs() < 1e-12);
 
         pipeline.apply(&mut doc).unwrap();
-        assert_eq!(doc.meshes[0].attributes.vec2(names::UV).unwrap(), uv.as_slice());
+        assert_eq!(
+            doc.meshes[0].attributes.vec2(names::UV).unwrap(),
+            uv.as_slice()
+        );
     }
 
     #[test]

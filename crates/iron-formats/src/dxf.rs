@@ -224,10 +224,11 @@ impl Importer for DxfImporter {
         // The header's $INSUNITS variable, if present.
         let mut unit = LengthUnit::Unitless;
         for (i, pair) in pairs.iter().enumerate() {
-            if pair.code == 9 && pair.value == "$INSUNITS" {
-                if let Some(value) = pairs.get(i + 1) {
-                    unit = insunits_to_length(value.number() as i64);
-                }
+            if pair.code == 9
+                && pair.value == "$INSUNITS"
+                && let Some(value) = pairs.get(i + 1)
+            {
+                unit = insunits_to_length(value.number() as i64);
             }
         }
 
@@ -253,10 +254,10 @@ impl Importer for DxfImporter {
         for entity in &found {
             // A polyface ends at the first entity that is not one of its
             // VERTEX records.
-            if entity.kind != "VERTEX" {
-                if let Some(done) = polyface.take() {
-                    done.append_to(&mut positions, &mut indices, &mut sizes)?;
-                }
+            if entity.kind != "VERTEX"
+                && let Some(done) = polyface.take()
+            {
+                done.append_to(&mut positions, &mut indices, &mut sizes)?;
             }
             match entity.kind.as_str() {
                 "POLYLINE" if entity.number(70, 0.0) as i64 & 64 != 0 => {
@@ -370,14 +371,21 @@ impl Importer for DxfImporter {
 
         document.record(
             "import_dxf",
-            format!("unit declared as {}; {} entity block(s)", unit.name(), found.len()),
+            format!(
+                "unit declared as {}; {} entity block(s)",
+                unit.name(),
+                found.len()
+            ),
         );
         if !skipped.is_empty() {
             // Said out loud rather than silently dropped: a drawing converted
             // without its annotations looks complete and is not.
             document.record(
                 "import_dxf",
-                format!("skipped drafting entities with no geometric meaning here: {}", describe(&skipped)),
+                format!(
+                    "skipped drafting entities with no geometric meaning here: {}",
+                    describe(&skipped)
+                ),
             );
         }
         Ok(document)
@@ -624,10 +632,19 @@ mod tests {
     /// micrometres, a 25.4x error, and microns were not recognised at all.
     #[test]
     fn insunits_8_is_microinches_and_13_is_microns() {
-        assert_ne!(read(&insunits_doc(8)).unwrap().frame.unit, LengthUnit::Micrometre);
-        assert_eq!(read(&insunits_doc(13)).unwrap().frame.unit, LengthUnit::Micrometre);
+        assert_ne!(
+            read(&insunits_doc(8)).unwrap().frame.unit,
+            LengthUnit::Micrometre
+        );
+        assert_eq!(
+            read(&insunits_doc(13)).unwrap().frame.unit,
+            LengthUnit::Micrometre
+        );
         assert_eq!(read(&insunits_doc(3)).unwrap().frame.unit, LengthUnit::Mile);
-        assert_eq!(read(&insunits_doc(12)).unwrap().frame.unit, LengthUnit::Nanometre);
+        assert_eq!(
+            read(&insunits_doc(12)).unwrap().frame.unit,
+            LengthUnit::Nanometre
+        );
     }
 
     /// The exporter wrote micrometres as 8, which every other reader takes as
@@ -660,9 +677,12 @@ mod tests {
     /// records (VERTEX flag 128, codes 71-74) as spurious points at the origin.
     #[test]
     fn a_polyface_polyline_becomes_a_mesh() {
-        let vertex = |x: f64, y: f64| format!("0\nVERTEX\n8\n0\n10\n{x}\n20\n{y}\n30\n0\n70\n192\n");
+        let vertex =
+            |x: f64, y: f64| format!("0\nVERTEX\n8\n0\n10\n{x}\n20\n{y}\n30\n0\n70\n192\n");
         let record = |a: i32, b: i32, c: i32, d: i32| {
-            format!("0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n128\n71\n{a}\n72\n{b}\n73\n{c}\n74\n{d}\n")
+            format!(
+                "0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n128\n71\n{a}\n72\n{b}\n73\n{c}\n74\n{d}\n"
+            )
         };
         let text = format!(
             "0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n8\n0\n66\n1\n70\n64\n71\n4\n72\n2\n{}{}{}{}{}{}0\nSEQEND\n0\nENDSEC\n0\nEOF\n",

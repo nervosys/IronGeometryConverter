@@ -24,6 +24,14 @@ allow = [
     "CC0-1.0",
 ]
 confidence-threshold = 0.93
+# encoding_rs (via cadmpeg's Inventor decoder, behind the default `native-cad`
+# feature) is "(Apache-2.0 OR MIT) AND BSD-3-Clause": the BSD part covers the
+# WHATWG encoding index data. Permissive and Apache-compatible, but it carries
+# an attribution notice, so it is admitted for this crate alone rather than
+# added to the list above.
+exceptions = [
+    { crate = "encoding_rs", allow = ["BSD-3-Clause"] },
+]
 
 [bans]
 # A second copy of a crate is usually a stale transitive pin, and it doubles the

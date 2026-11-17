@@ -133,12 +133,12 @@ impl IgxExporter {
     pub fn write_path(&self, document: &Document<f64>, path: &std::path::Path) -> Result<()> {
         let mut combined = Mesh::<f64>::new();
         for (geometry, matrix) in document.scene.flatten() {
-            if let GeometryRef::Mesh(id) = geometry {
-                if let Some(mesh) = document.mesh(id) {
-                    let mut placed = mesh.clone();
-                    placed.transform(&matrix);
-                    combined.append(&placed);
-                }
+            if let GeometryRef::Mesh(id) = geometry
+                && let Some(mesh) = document.mesh(id)
+            {
+                let mut placed = mesh.clone();
+                placed.transform(&matrix);
+                combined.append(&placed);
             }
         }
         if combined.num_faces() == 0 {
@@ -250,8 +250,16 @@ mod tests {
             let _ = std::fs::remove_file(path);
             assert_eq!(still_planted, b"planted");
         }
-        assert!(got[0].iter().all(|v| (*v - 1.0).abs() < 1e-9), "{:?}", got[0]);
-        assert!(got[1].iter().all(|v| (*v - 2.0).abs() < 1e-9), "{:?}", got[1]);
+        assert!(
+            got[0].iter().all(|v| (*v - 1.0).abs() < 1e-9),
+            "{:?}",
+            got[0]
+        );
+        assert!(
+            got[1].iter().all(|v| (*v - 2.0).abs() < 1e-9),
+            "{:?}",
+            got[1]
+        );
     }
 
     #[test]
@@ -265,9 +273,7 @@ mod tests {
 
         assert_eq!(back.frame, CoordinateFrame::CAD_MM);
         assert_eq!(back.meshes[0].num_faces(), source.meshes[0].num_faces());
-        assert!(
-            (back.meshes[0].surface_area() - source.meshes[0].surface_area()).abs() < 1e-9
-        );
+        assert!((back.meshes[0].surface_area() - source.meshes[0].surface_area()).abs() < 1e-9);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -275,7 +281,9 @@ mod tests {
     fn provenance_travels_with_the_archive() {
         let dir = temp_dir("provenance");
         let path = dir.join("model.igx");
-        IgxExporter::default().write_path(&document(), &path).unwrap();
+        IgxExporter::default()
+            .write_path(&document(), &path)
+            .unwrap();
 
         let back = IgxImporter::read_path(&path, &ImportContext::default()).unwrap();
         assert!(
@@ -311,7 +319,9 @@ mod tests {
         let lossy = dir.join("lossy.igx");
         let source = document();
 
-        IgxExporter::default().write_path(&source, &lossless).unwrap();
+        IgxExporter::default()
+            .write_path(&source, &lossless)
+            .unwrap();
         IgxExporter {
             quantize: true,
             ..Default::default()
@@ -320,8 +330,7 @@ mod tests {
         .unwrap();
 
         assert!(
-            std::fs::metadata(&lossy).unwrap().len()
-                < std::fs::metadata(&lossless).unwrap().len()
+            std::fs::metadata(&lossy).unwrap().len() < std::fs::metadata(&lossless).unwrap().len()
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

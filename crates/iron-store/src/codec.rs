@@ -152,11 +152,7 @@ impl PositionEncoding {
             Self::F64 => 0.0,
             Self::F32 => {
                 // Relative, so it grows with distance from the origin.
-                let magnitude = bounds
-                    .max
-                    .abs()
-                    .max(bounds.min.abs())
-                    .max_component();
+                let magnitude = bounds.max.abs().max(bounds.min.abs()).max_component();
                 magnitude * f32::EPSILON as f64
             }
             Self::Quantized16 { bounds } => {
@@ -206,7 +202,7 @@ pub fn encode_positions<S: Scalar>(positions: &[Vec3<S>], encoding: PositionEnco
 /// Decode positions written by [`encode_positions`].
 pub fn decode_positions(bytes: &[u8], encoding: PositionEncoding) -> Result<Vec<Vec3<f64>>> {
     let stride = encoding.stride();
-    if bytes.len() % stride != 0 {
+    if !bytes.len().is_multiple_of(stride) {
         return Err(IronError::invalid_geometry(format!(
             "{} bytes is not a whole number of {} positions",
             bytes.len(),
@@ -219,11 +215,9 @@ pub fn decode_positions(bytes: &[u8], encoding: PositionEncoding) -> Result<Vec<
     for i in 0..count {
         let chunk = &bytes[i * stride..(i + 1) * stride];
         let p = match encoding {
-            PositionEncoding::F64 => Vec3::new(
-                read_f64(chunk, 0),
-                read_f64(chunk, 8),
-                read_f64(chunk, 16),
-            ),
+            PositionEncoding::F64 => {
+                Vec3::new(read_f64(chunk, 0), read_f64(chunk, 8), read_f64(chunk, 16))
+            }
             PositionEncoding::F32 => Vec3::new(
                 read_f32(chunk, 0) as f64,
                 read_f32(chunk, 4) as f64,
@@ -295,7 +289,7 @@ pub fn encode_indices(indices: &[u32], width: IndexWidth) -> Vec<u8> {
 
 pub fn decode_indices(bytes: &[u8], width: IndexWidth) -> Result<Vec<u32>> {
     let stride = width.stride();
-    if bytes.len() % stride != 0 {
+    if !bytes.len().is_multiple_of(stride) {
         return Err(IronError::invalid_geometry(format!(
             "{} bytes is not a whole number of indices",
             bytes.len()
@@ -410,7 +404,10 @@ mod tests {
         let bound = encoding.max_error(&bounds);
         for (a, b) in points.iter().zip(&back) {
             let error = (*a - *b).abs().max_component();
-            assert!(error <= bound, "error {error} exceeds the stated bound {bound}");
+            assert!(
+                error <= bound,
+                "error {error} exceeds the stated bound {bound}"
+            );
         }
     }
 
@@ -472,7 +469,9 @@ mod tests {
         let mut state = 0x2545_F491_4F6C_DD1Du64;
         let noise: Vec<u8> = (0..4096)
             .map(|_| {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 (state >> 33) as u8
             })
             .collect();
@@ -486,11 +485,10 @@ mod tests {
         // The reason CAD cannot store single precision: a part 10 km from the
         // origin loses more precision than its own tolerance.
         let near = Aabb3::from_points([Vec3::<f64>::zero(), Vec3::splat(1.0)]);
-        let far = Aabb3::from_points([
-            Vec3::<f64>::splat(10_000.0),
-            Vec3::splat(10_001.0),
-        ]);
-        assert!(PositionEncoding::F32.max_error(&far) > PositionEncoding::F32.max_error(&near) * 1000.0);
+        let far = Aabb3::from_points([Vec3::<f64>::splat(10_000.0), Vec3::splat(10_001.0)]);
+        assert!(
+            PositionEncoding::F32.max_error(&far) > PositionEncoding::F32.max_error(&near) * 1000.0
+        );
         assert_eq!(PositionEncoding::F64.max_error(&far), 0.0);
     }
 }

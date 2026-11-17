@@ -350,11 +350,8 @@ impl<S: Scalar> Mesh<S> {
         let normals: Vec<Vec3<S>> = (0..self.num_faces())
             .map(|f| self.face_normal(f).unwrap_or(Vec3::unit_z()))
             .collect();
-        self.attributes.set(
-            names::NORMAL,
-            Domain::Face,
-            AttributeData::Vec3(normals),
-        );
+        self.attributes
+            .set(names::NORMAL, Domain::Face, AttributeData::Vec3(normals));
     }
 
     /// Recompute per-vertex normals into [`names::NORMAL`].
@@ -380,11 +377,8 @@ impl<S: Scalar> Mesh<S> {
         for n in &mut normals {
             *n = n.normalize_or(Vec3::unit_z());
         }
-        self.attributes.set(
-            names::NORMAL,
-            Domain::Vertex,
-            AttributeData::Vec3(normals),
-        );
+        self.attributes
+            .set(names::NORMAL, Domain::Vertex, AttributeData::Vec3(normals));
     }
 
     /// Apply a matrix to positions, and to any attribute that is a direction.
@@ -397,7 +391,10 @@ impl<S: Scalar> Mesh<S> {
             *p = m.transform_point(*p);
         }
 
-        let normal_matrix = m.linear().try_inverse(S::from_f64(1e-20)).map(|i| i.transpose());
+        let normal_matrix = m
+            .linear()
+            .try_inverse(S::from_f64(1e-20))
+            .map(|i| i.transpose());
         for (name, attribute) in self.attributes.iter_mut_named() {
             let AttributeData::Vec3(values) = &mut attribute.data else {
                 continue;
@@ -442,11 +439,11 @@ impl<S: Scalar> Mesh<S> {
         // Face and vertex normals are geometric consequences of the winding, so
         // they invert with it.
         for (name, attribute) in self.attributes.iter_mut_named() {
-            if name == names::NORMAL {
-                if let AttributeData::Vec3(values) = &mut attribute.data {
-                    for v in values.iter_mut() {
-                        *v = -*v;
-                    }
+            if name == names::NORMAL
+                && let AttributeData::Vec3(values) = &mut attribute.data
+            {
+                for v in values.iter_mut() {
+                    *v = -*v;
                 }
             }
         }
@@ -475,7 +472,8 @@ impl<S: Scalar> Mesh<S> {
         }
 
         self.positions.extend(other.positions.iter().copied());
-        self.indices.extend(other.indices.iter().map(|i| i + offset));
+        self.indices
+            .extend(other.indices.iter().map(|i| i + offset));
 
         let mut merged = AttributeSet::new();
         for (name, mine) in self.attributes.iter() {
@@ -582,7 +580,7 @@ impl<S: Scalar> Mesh<S> {
                     "face offsets are not monotonically increasing",
                 ));
             }
-        } else if self.indices.len() % 3 != 0 {
+        } else if !self.indices.len().is_multiple_of(3) {
             return Err(IronError::invalid_geometry(format!(
                 "a triangle mesh needs a multiple of 3 indices, found {}",
                 self.indices.len()
@@ -702,8 +700,12 @@ mod tests {
     /// instead, and `try_from_polygons` reports the overflow directly.
     #[test]
     fn face_sizes_that_overflow_u32_are_refused_not_wrapped() {
-        let mesh = Mesh::<f64>::from_polygons(vec![Vec3::splat(0.0); 3], vec![0, 1, 2], &[u32::MAX, 2]);
-        assert!(mesh.validate().is_err(), "an overflowed offset table validated");
+        let mesh =
+            Mesh::<f64>::from_polygons(vec![Vec3::splat(0.0); 3], vec![0, 1, 2], &[u32::MAX, 2]);
+        assert!(
+            mesh.validate().is_err(),
+            "an overflowed offset table validated"
+        );
     }
 
     /// The checked constructor reports the same overflow as an error.
@@ -815,11 +817,7 @@ mod tests {
             vec![0, 1, 2, 3],
             &[4],
         );
-        let rotated = Mesh::<f64>::from_polygons(
-            saddle.positions.clone(),
-            vec![1, 2, 3, 0],
-            &[4],
-        );
+        let rotated = Mesh::<f64>::from_polygons(saddle.positions.clone(), vec![1, 2, 3, 0], &[4]);
         let a = saddle.face_normal(0).unwrap();
         let b = rotated.face_normal(0).unwrap();
         assert!((a - b).length() < 1e-12, "{a:?} vs {b:?}");

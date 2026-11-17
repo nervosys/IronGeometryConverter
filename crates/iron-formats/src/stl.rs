@@ -372,7 +372,9 @@ mod tests {
         bytes.resize(80, b' ');
         bytes.extend_from_slice(&1u32.to_le_bytes());
         let mut triangle = Vec::new();
-        for value in [0.0f32, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        for value in [
+            0.0f32, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+        ] {
             triangle.extend_from_slice(&value.to_le_bytes());
         }
         triangle.extend_from_slice(&[0, 0]);
@@ -474,11 +476,7 @@ mod tests {
         let mut bytes = vec![0u8; BINARY_HEADER];
         bytes.extend_from_slice(&1u32.to_le_bytes());
         let wrong_normal = [0.0f32, 0.0, -1.0];
-        let corners = [
-            [0.0f32, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-        ];
+        let corners = [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         for v in [wrong_normal, corners[0], corners[1], corners[2]] {
             for c in v {
                 bytes.extend_from_slice(&c.to_le_bytes());
@@ -518,7 +516,8 @@ mod tests {
 
     #[test]
     fn an_ascii_vertex_with_a_bad_number_names_its_line() {
-        let text = b"solid x\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex nope 0 0\n";
+        let text =
+            b"solid x\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex nope 0 0\n";
         let err = StlAsciiImporter
             .read(text, &ImportContext::default())
             .unwrap_err();
@@ -545,7 +544,11 @@ mod tests {
             .read(&bytes, &ImportContext::default())
             .unwrap();
 
-        assert_eq!(back.meshes[0].num_faces(), 36, "three cubes of 12 triangles");
+        assert_eq!(
+            back.meshes[0].num_faces(),
+            36,
+            "three cubes of 12 triangles"
+        );
         assert!((back.bounds().extents().x() - 11.0).abs() < 1e-4);
     }
 

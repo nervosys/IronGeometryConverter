@@ -17,7 +17,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nervosys/IronGeometryConverter"
 authors = ["Nervosys"]
@@ -40,6 +40,15 @@ thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 blake3 = "1"
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame"] }
+
+# Native CAD formats (SolidWorks, CATIA, NX, Creo, Inventor, Fusion 360, Rhino,
+# FreeCAD, IGES, ACIS, Creo View, binary USD), decoded by cadmpeg under its
+# clean-room rules. Exact versions: a decoder of undocumented formats changes
+# what it reads between releases, and that should be a reviewed diff here.
+cadmpeg-core = "=0.6.12"
+cadmpeg-ir = "=0.6.12"
+cadmpeg-registry = "=0.6.12"
+cadmpeg-tessellate = "=0.6.12"
 
 [profile.release]
 opt-level = 3

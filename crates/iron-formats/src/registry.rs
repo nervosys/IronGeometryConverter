@@ -273,7 +273,11 @@ impl Registry {
     }
 
     /// Detect the format of `bytes` and read them.
-    pub fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<(Document<f64>, Detection)> {
+    pub fn read(
+        &self,
+        bytes: &[u8],
+        context: &ImportContext,
+    ) -> Result<(Document<f64>, Detection)> {
         // `file_name` first: it still has the extension, which is the only way
         // in for a format that carries no signature. `name` is the fallback for
         // a caller that set it by hand, where it may well be a whole filename.
@@ -361,7 +365,8 @@ impl Registry {
             && matches!(target, TrianglesOnly)
         {
             warnings.push(
-                "normals, texture coordinates, colours and material assignments will be dropped".into(),
+                "normals, texture coordinates, colours and material assignments will be dropped"
+                    .into(),
             );
         }
         if matches!(target, TrianglesOnly) {
@@ -518,7 +523,10 @@ mod tests {
             "",
         ] {
             let err = context.sidecar(hostile).expect_err(hostile);
-            assert!(err.to_string().contains("plain relative name"), "{hostile}: {err}");
+            assert!(
+                err.to_string().contains("plain relative name"),
+                "{hostile}: {err}"
+            );
         }
         assert_eq!(context.sidecar("ok.bin").unwrap(), b"fine");
         assert_eq!(context.sidecar("./sub/deep.bin").unwrap(), b"also fine");

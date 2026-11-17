@@ -31,6 +31,15 @@
 //! | DXF | yes | yes | 3-D faces, polylines, drawing units |
 //! | XYZ / PCD | yes | yes | points with intensity and colour |
 //! | IGX | yes | yes | everything, tiled and streamable |
+//! | IGES, ACIS (SAT/SAB), Rhino 3DM | yes | — | exact solids, meshed on read |
+//! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
+//! | Fusion 360, FreeCAD, Creo View, USDC/USDZ | yes | — | solids or scenes, meshed on read |
+//!
+//! The last three rows are the [`cad`] module, read through
+//! [cadmpeg](https://github.com/cadmpeg/cadmpeg) under the default
+//! `native-cad` feature. How much of each arrives depends on how far cadmpeg's
+//! decoder for it has come; every import records cadmpeg's support level and
+//! its list of what was lost.
 //!
 //! ## Example
 //!
@@ -54,6 +63,8 @@
 //! # Ok::<(), iron_core::IronError>(())
 //! ```
 
+#[cfg(feature = "native-cad")]
+pub mod cad;
 pub mod dxf;
 pub mod format;
 pub mod gltf;
@@ -91,6 +102,10 @@ impl Registry {
         registry.register_importer(Arc::new(usda::UsdaImporter));
         registry.register_importer(Arc::new(dxf::DxfImporter));
         registry.register_importer(Arc::new(igx::IgxImporter));
+        #[cfg(feature = "native-cad")]
+        for &format in cad::FORMATS {
+            registry.register_importer(Arc::new(cad::CadImporter::new(format)));
+        }
 
         // PLY reads both encodings through one importer, but the registry is
         // keyed by format, so it is registered under both.
@@ -167,6 +182,9 @@ mod tests {
     fn every_declared_format_has_a_reader() {
         let registry = Registry::with_builtins();
         for format in Format::ALL {
+            if format.is_native_cad() && !cfg!(feature = "native-cad") {
+                continue;
+            }
             assert!(
                 registry.can_read(*format),
                 "{} has no importer",
@@ -178,7 +196,7 @@ mod tests {
     #[test]
     fn every_declared_format_has_a_writer() {
         let registry = Registry::with_builtins();
-        for format in Format::ALL {
+        for format in Format::ALL.iter().filter(|f| !f.is_native_cad()) {
             assert!(
                 registry.can_write(*format),
                 "{} has no exporter",

@@ -167,7 +167,10 @@ impl StepFile {
     /// The origin and axis of an `AXIS2_PLACEMENT_3D`.
     pub fn placement(&self, id: u64) -> Option<(Vec3<f64>, Vec3<f64>)> {
         let entity = self.expect(id, "AXIS2_PLACEMENT_3D")?;
-        let origin = entity.arg(1).and_then(Arg::as_ref).and_then(|r| self.point(r))?;
+        let origin = entity
+            .arg(1)
+            .and_then(Arg::as_ref)
+            .and_then(|r| self.point(r))?;
         let axis = entity
             .arg(2)
             .and_then(Arg::as_ref)
@@ -343,9 +346,7 @@ fn parse_instance(text: &str, at: usize) -> Result<Instance> {
     let bytes = text.as_bytes();
     let mut cursor = at;
     let start = cursor;
-    while cursor < bytes.len()
-        && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
-    {
+    while cursor < bytes.len() && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_') {
         cursor += 1;
     }
     let mut kind = text[start..cursor].to_ascii_uppercase();
@@ -560,7 +561,9 @@ impl Importer for StepImporter {
         let mut document = Document::new(frame);
 
         for (key, value) in &file.header {
-            document.metadata.insert(key.to_ascii_lowercase(), value.clone());
+            document
+                .metadata
+                .insert(key.to_ascii_lowercase(), value.clone());
         }
 
         // A faceted b-rep is a solid whose faces are planar polygons, so it can
@@ -784,7 +787,11 @@ fn read_brep(file: &StepFile, name: String) -> Brep<f64> {
             // FACE_OUTER_BOUND is the outer loop and must come first; the
             // ordering is what distinguishes a face from its own complement.
             let outer = bound.kind == "FACE_OUTER_BOUND";
-            if let Some(index) = bound.arg(1).and_then(Arg::as_ref).and_then(|l| loop_of.get(&l)) {
+            if let Some(index) = bound
+                .arg(1)
+                .and_then(Arg::as_ref)
+                .and_then(|l| loop_of.get(&l))
+            {
                 if outer {
                     loops.insert(0, *index);
                 } else {
@@ -837,7 +844,10 @@ fn read_curve(file: &StepFile, id: u64) -> Option<Curve<f64>> {
     let entity = file.get(id)?;
     match entity.kind.as_str() {
         "LINE" => {
-            let origin = entity.arg(1).and_then(Arg::as_ref).and_then(|r| file.point(r))?;
+            let origin = entity
+                .arg(1)
+                .and_then(Arg::as_ref)
+                .and_then(|r| file.point(r))?;
             // A LINE's direction is a VECTOR, whose own direction and magnitude
             // give the segment; the endpoints come from the edge, so a unit
             // step is enough to record the direction.
@@ -944,12 +954,12 @@ impl Exporter for StepExporter {
     fn write(&self, document: &Document<f64>, context: &ExportContext) -> Result<Vec<u8>> {
         let mut combined = Mesh::<f64>::new();
         for (geometry, matrix) in document.scene.flatten() {
-            if let GeometryRef::Mesh(id) = geometry {
-                if let Some(mesh) = document.mesh(id) {
-                    let mut placed = mesh.clone();
-                    placed.transform(&matrix);
-                    combined.append(&placed);
-                }
+            if let GeometryRef::Mesh(id) = geometry
+                && let Some(mesh) = document.mesh(id)
+            {
+                let mut placed = mesh.clone();
+                placed.transform(&matrix);
+                combined.append(&placed);
             }
         }
         if combined.num_faces() == 0 {
@@ -972,10 +982,7 @@ impl Exporter for StepExporter {
             out,
             "FILE_NAME('{name}','',(''),(''),'IronGeometryConverter','','');"
         );
-        let _ = writeln!(
-            out,
-            "FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));"
-        );
+        let _ = writeln!(out, "FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));");
         let _ = writeln!(out, "ENDSEC;");
         let _ = writeln!(out, "DATA;");
 
@@ -1011,10 +1018,7 @@ impl Exporter for StepExporter {
             let loop_id = next();
             let _ = writeln!(out, "#{loop_id} = POLY_LOOP('',({}));", corners.join(","));
             let bound_id = next();
-            let _ = writeln!(
-                out,
-                "#{bound_id} = FACE_OUTER_BOUND('',#{loop_id},.T.);"
-            );
+            let _ = writeln!(out, "#{bound_id} = FACE_OUTER_BOUND('',#{loop_id},.T.);");
             let face_id = next();
             let _ = writeln!(out, "#{face_id} = FACE_SURFACE('',(#{bound_id}),$,.T.);");
             face_ids.push(face_id);
@@ -1031,10 +1035,7 @@ impl Exporter for StepExporter {
                 .join(",")
         );
         let solid_id = next();
-        let _ = writeln!(
-            out,
-            "#{solid_id} = FACETED_BREP('{name}',#{shell_id});"
-        );
+        let _ = writeln!(out, "#{solid_id} = FACETED_BREP('{name}',#{shell_id});");
 
         // The unit declaration, which is the part a receiving CAD system needs
         // most and which many exporters get wrong.
@@ -1045,7 +1046,8 @@ impl Exporter for StepExporter {
         // A unitless document declares nothing, and reads back as unitless.
         let unit = document.frame.unit;
         if unit.is_known() {
-            let si = |prefix: &str| format!("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT({prefix},.METRE.) )");
+            let si =
+                |prefix: &str| format!("( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT({prefix},.METRE.) )");
             let length_id = next();
             let si_prefix = match unit {
                 LengthUnit::Kilometre => Some(".KILO."),
@@ -1169,7 +1171,10 @@ mod tests {
 
     #[test]
     fn the_declared_unit_is_recovered() {
-        assert_eq!(parse(MINIMAL).unwrap().length_unit(), LengthUnit::Millimetre);
+        assert_eq!(
+            parse(MINIMAL).unwrap().length_unit(),
+            LengthUnit::Millimetre
+        );
 
         let metres = MINIMAL.replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)");
         assert_eq!(parse(&metres).unwrap().length_unit(), LengthUnit::Metre);
@@ -1214,7 +1219,10 @@ mod tests {
         let doc = StepImporter
             .read(MINIMAL.as_bytes(), &ImportContext::default())
             .unwrap();
-        assert_eq!(doc.metadata.get("file_name").map(String::as_str), Some("bracket.step"));
+        assert_eq!(
+            doc.metadata.get("file_name").map(String::as_str),
+            Some("bracket.step")
+        );
     }
 
     #[test]
@@ -1422,7 +1430,10 @@ mod tests {
         );
         let brep = file.of_kind("FACETED_BREP").next().unwrap();
         assert_eq!(brep.name(), "O'Brien\\bracket");
-        assert!(file.length_unit().is_known(), "the rest of the file still parses");
+        assert!(
+            file.length_unit().is_known(),
+            "the rest of the file still parses"
+        );
     }
 
     /// `/* comments */` inside an argument list broke the list; only comments

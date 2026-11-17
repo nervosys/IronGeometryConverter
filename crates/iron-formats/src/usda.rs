@@ -210,7 +210,9 @@ fn non_negative(values: Vec<i64>, field: &str, mesh: &str) -> Result<Vec<u32>> {
                 IronError::parse(
                     "usda",
                     Location::Unknown,
-                    format!("mesh `{mesh}`: {field} contains {v}, which is not a valid count or index"),
+                    format!(
+                        "mesh `{mesh}`: {field} contains {v}, which is not a valid count or index"
+                    ),
                 )
             })
         })
@@ -309,7 +311,10 @@ fn prims(text: &str) -> Result<Vec<Prim>> {
         }
     }
     if let Some(open) = out.iter().find(|p| p.end == usize::MAX) {
-        return Err(unterminated(&format!("prim `{}` is never closed", open.name)));
+        return Err(unterminated(&format!(
+            "prim `{}` is never closed",
+            open.name
+        )));
     }
     Ok(out)
 }
@@ -392,7 +397,7 @@ fn stage_metadata(text: &str) -> Result<StageMeta> {
                     "usda",
                     Location::Unknown,
                     format!("metersPerUnit `{v}` is not a positive number"),
-                ))
+                ));
             }
         }
     }
@@ -469,11 +474,19 @@ impl Importer for UsdaImporter {
             }
 
             let indices: Vec<u32> = match array_after(body, "faceVertexIndices") {
-                Some(b) => non_negative(parse_ints(b, "faceVertexIndices", &name)?, "faceVertexIndices", &name)?,
+                Some(b) => non_negative(
+                    parse_ints(b, "faceVertexIndices", &name)?,
+                    "faceVertexIndices",
+                    &name,
+                )?,
                 None => Vec::new(),
             };
             let counts: Vec<u32> = match array_after(body, "faceVertexCounts") {
-                Some(b) => non_negative(parse_ints(b, "faceVertexCounts", &name)?, "faceVertexCounts", &name)?,
+                Some(b) => non_negative(
+                    parse_ints(b, "faceVertexCounts", &name)?,
+                    "faceVertexCounts",
+                    &name,
+                )?,
                 None => Vec::new(),
             };
 
@@ -645,7 +658,13 @@ impl Exporter for UsdaExporter {
 fn sanitise(name: &str, index: usize) -> String {
     let cleaned: String = name
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     if cleaned.is_empty() || cleaned.chars().next().is_some_and(|c| c.is_numeric()) {
         format!("Mesh_{index}")
@@ -701,7 +720,10 @@ mod tests {
             }\n";
         let error = read(text).expect_err("a negative faceVertexCount was accepted");
         let said = format!("{error}");
-        assert!(said.contains("-1"), "the error should quote what was in the file: {said}");
+        assert!(
+            said.contains("-1"),
+            "the error should quote what was in the file: {said}"
+        );
         assert!(
             !said.contains("4294967295"),
             "the wrapped value reached the message: {said}"

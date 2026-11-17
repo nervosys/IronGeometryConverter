@@ -77,14 +77,13 @@ impl<S: Scalar> PointCloud<S> {
         for p in &mut self.positions {
             *p = m.transform_point(*p);
         }
-        if let Some(attr) = self.attributes.get_mut(names::NORMAL) {
-            if let AttributeData::Vec3(values) = &mut attr.data {
-                if let Some(nm) = m.linear().try_inverse(S::from_f64(1e-20)) {
-                    let nm = nm.transpose();
-                    for v in values.iter_mut() {
-                        *v = nm.transform(*v).normalize_or(Vec3::unit_z());
-                    }
-                }
+        if let Some(attr) = self.attributes.get_mut(names::NORMAL)
+            && let AttributeData::Vec3(values) = &mut attr.data
+            && let Some(nm) = m.linear().try_inverse(S::from_f64(1e-20))
+        {
+            let nm = nm.transpose();
+            for v in values.iter_mut() {
+                *v = nm.transform(*v).normalize_or(Vec3::unit_z());
             }
         }
     }
@@ -293,11 +292,9 @@ pub fn estimate_normals<S: Scalar>(cloud: &mut PointCloud<S>, radius: f64, min_n
         })
         .collect();
 
-    cloud.attributes.set(
-        names::NORMAL,
-        Domain::Vertex,
-        AttributeData::Vec3(normals),
-    );
+    cloud
+        .attributes
+        .set(names::NORMAL, Domain::Vertex, AttributeData::Vec3(normals));
 }
 
 /// Eigenvector of the smallest eigenvalue of a symmetric 3x3 matrix.
@@ -441,9 +438,8 @@ mod tests {
 
     #[test]
     fn striding_preserves_acquisition_order() {
-        let cloud = PointCloud::from_points(
-            (0..10).map(|i| Vec3::new(i as f64, 0.0, 0.0)).collect(),
-        );
+        let cloud =
+            PointCloud::from_points((0..10).map(|i| Vec3::new(i as f64, 0.0, 0.0)).collect());
         let out = cloud.stride(3).unwrap();
         assert_eq!(
             out.positions.iter().map(|p| p.x()).collect::<Vec<_>>(),

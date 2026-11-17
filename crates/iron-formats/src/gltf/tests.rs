@@ -18,7 +18,7 @@ fn f32_bytes(values: &[f32]) -> Vec<u8> {
 }
 
 fn pad4(bytes: &mut Vec<u8>) {
-    while bytes.len() % 4 != 0 {
+    while !bytes.len().is_multiple_of(4) {
         bytes.push(0);
     }
 }
@@ -31,9 +31,17 @@ fn write_json(doc: &Document<f64>) -> Value {
 }
 
 fn round_trip_doc(doc: &Document<f64>, binary: bool) -> Document<f64> {
-    let exporter = if binary { GltfExporter::glb() } else { GltfExporter::json() };
+    let exporter = if binary {
+        GltfExporter::glb()
+    } else {
+        GltfExporter::json()
+    };
     let bytes = exporter.write(doc, &ExportContext::default()).unwrap();
-    let importer = if binary { GltfImporter::glb() } else { GltfImporter::json() };
+    let importer = if binary {
+        GltfImporter::glb()
+    } else {
+        GltfImporter::json()
+    };
     importer.read(&bytes, &ImportContext::default()).unwrap()
 }
 
@@ -127,7 +135,10 @@ fn a_z_up_millimetre_part_arrives_y_up_in_metres() {
     // becoming glTF's Y.
     let extents = bounds.extents();
     assert!((extents.x() - 0.1).abs() < 1e-6, "{extents:?}");
-    assert!((extents.y() - 0.025).abs() < 1e-6, "height moved to Y: {extents:?}");
+    assert!(
+        (extents.y() - 0.025).abs() < 1e-6,
+        "height moved to Y: {extents:?}"
+    );
     assert!((extents.z() - 0.05).abs() < 1e-6, "{extents:?}");
 }
 
@@ -178,8 +189,14 @@ fn the_node_hierarchy_is_preserved() {
 
     assert_eq!(doc.scene.len(), 2);
     let child = doc.scene.find_by_name("child").unwrap();
-    let world = doc.scene.world_transform(child).transform_point(Vec3::zero());
-    assert!((world - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-12, "{world:?}");
+    let world = doc
+        .scene
+        .world_transform(child)
+        .transform_point(Vec3::zero());
+    assert!(
+        (world - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-12,
+        "{world:?}"
+    );
 }
 
 #[test]
@@ -208,7 +225,10 @@ fn interleaved_attributes_are_read_with_their_stride() {
     let doc = read_json(&json).unwrap();
     let mesh = &doc.meshes[0];
     assert_eq!(mesh.positions[2], Vec3::new(2.0, 0.0, 0.0));
-    assert_eq!(mesh.attributes.vec3(names::NORMAL).unwrap()[0], Vec3::unit_y());
+    assert_eq!(
+        mesh.attributes.vec3(names::NORMAL).unwrap()[0],
+        Vec3::unit_y()
+    );
 }
 
 #[test]
@@ -378,7 +398,10 @@ fn a_required_extension_this_reader_lacks_is_refused_by_name() {
         "extensionsRequired": ["KHR_draco_mesh_compression"]
     }))
     .unwrap_err();
-    assert!(err.to_string().contains("KHR_draco_mesh_compression"), "{err}");
+    assert!(
+        err.to_string().contains("KHR_draco_mesh_compression"),
+        "{err}"
+    );
 
     // One that is implemented is accepted when required...
     read_json(&json!({
@@ -601,15 +624,16 @@ fn a_strip_reads_as_consistently_wound_triangles() {
 #[test]
 fn points_round_trip_as_a_point_cloud() {
     let mut doc = Document::new(CoordinateFrame::GLTF);
-    let mut cloud = PointCloud::from_points(vec![
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(1.0, 2.0, 3.0),
-    ])
-    .with_name("scan");
+    let mut cloud =
+        PointCloud::from_points(vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 3.0)])
+            .with_name("scan");
     cloud.attributes.set(
         names::COLOR,
         Domain::Vertex,
-        AttributeData::Vec4(vec![Vec4::new(1.0, 0.0, 0.0, 1.0), Vec4::new(0.0, 0.5, 1.0, 1.0)]),
+        AttributeData::Vec4(vec![
+            Vec4::new(1.0, 0.0, 0.0, 1.0),
+            Vec4::new(0.0, 0.5, 1.0, 1.0),
+        ]),
     );
     let id = doc.add_cloud(cloud);
     let mut node = Node::new("scan");
@@ -646,11 +670,20 @@ fn instancing_survives_a_round_trip() {
     assert_eq!(written["meshes"].as_array().unwrap().len(), 1);
     assert_eq!(written["nodes"][0]["mesh"], 0);
     assert_eq!(written["nodes"][1]["mesh"], 0);
-    assert_eq!(written["accessors"].as_array().unwrap().len(), 2, "positions and indices, once");
+    assert_eq!(
+        written["accessors"].as_array().unwrap().len(),
+        2,
+        "positions and indices, once"
+    );
 
     let back = round_trip_doc(&doc, true);
     assert_eq!(back.meshes.len(), 1);
-    let placed: Vec<_> = back.scene.nodes.iter().filter(|n| !n.geometry.is_empty()).collect();
+    let placed: Vec<_> = back
+        .scene
+        .nodes
+        .iter()
+        .filter(|n| !n.geometry.is_empty())
+        .collect();
     assert_eq!(placed.len(), 2);
     assert_eq!(placed[0].geometry, placed[1].geometry);
 }
@@ -671,9 +704,18 @@ fn the_hierarchy_survives_a_round_trip() {
     let back = round_trip_doc(&doc, false);
     assert_eq!(back.scene.len(), 2);
     let hand = back.scene.find_by_name("hand").unwrap();
-    assert_eq!(back.scene.nodes[hand].parent, back.scene.find_by_name("arm"));
-    let world = back.scene.world_transform(hand).transform_point(Vec3::zero());
-    assert!((world - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-6, "{world:?}");
+    assert_eq!(
+        back.scene.nodes[hand].parent,
+        back.scene.find_by_name("arm")
+    );
+    let world = back
+        .scene
+        .world_transform(hand)
+        .transform_point(Vec3::zero());
+    assert!(
+        (world - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-6,
+        "{world:?}"
+    );
     let arm = back.scene.find_by_name("arm").unwrap();
     assert_eq!(back.scene.nodes[arm].metadata["part_number"], "A-113");
 }
@@ -737,16 +779,25 @@ fn primitives_sharing_vertices_read_as_one_mesh_with_face_materials() {
     doc.add_material(Material::named("rubber"));
     let mut mesh = primitives::box_mesh::<f64>(Vec3::splat(1.0));
     let faces = mesh.num_faces();
-    let tags: Vec<i64> = (0..faces).map(|f| if f < 4 { -1 } else { (f % 2) as i64 }).collect();
-    mesh.attributes
-        .set(names::MATERIAL, Domain::Face, AttributeData::Int(tags.clone()));
+    let tags: Vec<i64> = (0..faces)
+        .map(|f| if f < 4 { -1 } else { (f % 2) as i64 })
+        .collect();
+    mesh.attributes.set(
+        names::MATERIAL,
+        Domain::Face,
+        AttributeData::Int(tags.clone()),
+    );
     let vertices = mesh.num_vertices();
     doc.add_mesh_node(mesh, None).unwrap();
 
     let back = round_trip_doc(&doc, true);
     assert_eq!(back.meshes.len(), 1);
     let mesh = &back.meshes[0];
-    assert_eq!(mesh.num_vertices(), vertices, "no vertex copied per primitive");
+    assert_eq!(
+        mesh.num_vertices(),
+        vertices,
+        "no vertex copied per primitive"
+    );
     let mut read = mesh
         .attributes
         .get(names::MATERIAL)
@@ -759,7 +810,10 @@ fn primitives_sharing_vertices_read_as_one_mesh_with_face_materials() {
     let mut expected = tags;
     read.sort();
     expected.sort();
-    assert_eq!(read, expected, "a face with no material must not inherit one");
+    assert_eq!(
+        read, expected,
+        "a face with no material must not inherit one"
+    );
 }
 
 /// Per-corner texture coordinates — every OBJ's UV seams — have no glTF
@@ -775,7 +829,14 @@ fn corner_attributes_are_kept_by_splitting_vertices() {
     ];
     let mut mesh = Mesh::from_triangles(positions, vec![0, 1, 2, 0, 2, 3]);
     // Vertex 0 sits on a seam: (0, 0) in one triangle, (0.5, 0.5) in the other.
-    let uv = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 0.5), (1.0, 1.0), (0.0, 1.0)];
+    let uv = [
+        (0.0, 0.0),
+        (1.0, 0.0),
+        (1.0, 1.0),
+        (0.5, 0.5),
+        (1.0, 1.0),
+        (0.0, 1.0),
+    ];
     mesh.attributes.set(
         names::UV,
         Domain::Corner,
@@ -786,11 +847,18 @@ fn corner_attributes_are_kept_by_splitting_vertices() {
 
     let back = round_trip_doc(&doc, true);
     let mesh = &back.meshes[0];
-    assert_eq!(mesh.num_vertices(), 5, "one vertex split at the seam, the rest shared");
+    assert_eq!(
+        mesh.num_vertices(),
+        5,
+        "one vertex split at the seam, the rest shared"
+    );
     let read = mesh.attributes.vec2(names::UV).unwrap();
     for (corner, (u, v)) in uv.iter().enumerate() {
         let got = read[mesh.indices[corner] as usize];
-        assert!((got - Vec2::new(*u, *v)).length() < 1e-6, "corner {corner}: {got:?}");
+        assert!(
+            (got - Vec2::new(*u, *v)).length() < 1e-6,
+            "corner {corner}: {got:?}"
+        );
     }
 }
 
@@ -821,7 +889,8 @@ fn a_per_face_material_becomes_one_primitive_per_material() {
 fn texture_references_alpha_and_extensions_round_trip() {
     let mut doc = cad_document();
     let mut m = Material::named("lamp");
-    m.textures.insert("base_color".into(), "tex dir/albedo 1.png".into());
+    m.textures
+        .insert("base_color".into(), "tex dir/albedo 1.png".into());
     m.textures.insert("normal".into(), "normal.png".into());
     m.emissive = [2.0, 1.0, 0.5];
     m.ior = 1.33;
@@ -836,8 +905,13 @@ fn texture_references_alpha_and_extensions_round_trip() {
     let used = written["extensionsUsed"].as_array().unwrap();
     assert!(used.contains(&json!("KHR_materials_emissive_strength")));
     assert!(used.contains(&json!("KHR_materials_ior")));
-    let factor = written["materials"][0]["emissiveFactor"].as_array().unwrap();
-    assert!(factor.iter().all(|v| v.as_f64().unwrap() <= 1.0), "core caps emissive at 1");
+    let factor = written["materials"][0]["emissiveFactor"]
+        .as_array()
+        .unwrap();
+    assert!(
+        factor.iter().all(|v| v.as_f64().unwrap() <= 1.0),
+        "core caps emissive at 1"
+    );
 
     let back = round_trip_doc(&doc, false);
     let m = &back.materials[0];
@@ -889,7 +963,13 @@ fn application_attributes_round_trip_under_their_own_names() {
 
     let back = round_trip_doc(&doc, true);
     let mesh = &back.meshes[0];
-    let field = mesh.attributes.get(names::FIELD).unwrap().data.as_scalars().unwrap();
+    let field = mesh
+        .attributes
+        .get(names::FIELD)
+        .unwrap()
+        .data
+        .as_scalars()
+        .unwrap();
     assert_eq!(field[3], 3.0);
     assert!(mesh.attributes.get(names::NORMAL).is_none());
     assert!(mesh.attributes.get("_normal").is_some());
@@ -923,7 +1003,14 @@ fn a_skin_attribute_is_reported_as_unread() {
 fn an_empty_document_writes_a_valid_file() {
     let doc = Document::new(CoordinateFrame::GLTF);
     let written = write_json(&doc);
-    for key in ["nodes", "meshes", "accessors", "bufferViews", "buffers", "materials"] {
+    for key in [
+        "nodes",
+        "meshes",
+        "accessors",
+        "bufferViews",
+        "buffers",
+        "materials",
+    ] {
         assert!(written.get(key).is_none(), "`{key}` written empty");
     }
     round_trip_doc(&doc, true);
@@ -938,5 +1025,8 @@ fn percent_decoding_does_not_split_a_character() {
     assert_eq!(percent_decode("%aé.bin"), "%aé.bin");
     assert_eq!(percent_decode("100%"), "100%");
     assert_eq!(percent_encode("tex dir/é.png"), "tex%20dir/%C3%A9.png");
-    assert_eq!(percent_decode(&percent_encode("tex dir/é.png")), "tex dir/é.png");
+    assert_eq!(
+        percent_decode(&percent_encode("tex dir/é.png")),
+        "tex dir/é.png"
+    );
 }

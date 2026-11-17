@@ -22,7 +22,12 @@ impl Concept {
         }
     }
 
-    pub fn with(mut self, name: impl Into<String>, ty: ValueType, description: impl Into<String>) -> Self {
+    pub fn with(
+        mut self,
+        name: impl Into<String>,
+        ty: ValueType,
+        description: impl Into<String>,
+    ) -> Self {
         self.properties.push(PropertyDef {
             name: name.into(),
             ty,
@@ -433,7 +438,11 @@ pub struct Ontology {
 }
 
 impl Ontology {
-    pub fn new(name: impl Into<String>, version: impl Into<String>, summary: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        version: impl Into<String>,
+        summary: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             version: version.into(),
@@ -457,7 +466,12 @@ impl Ontology {
         self
     }
 
-    pub fn fact(mut self, name: impl Into<String>, ty: ValueType, description: impl Into<String>) -> Self {
+    pub fn fact(
+        mut self,
+        name: impl Into<String>,
+        ty: ValueType,
+        description: impl Into<String>,
+    ) -> Self {
         self.facts.push(FactDef {
             name: name.into(),
             ty,
@@ -518,7 +532,10 @@ impl Ontology {
 
         for (i, concept) in self.concepts.iter().enumerate() {
             if concepts.iter().filter(|c| **c == concept.id).count() > 1 {
-                problems.push(format!("concept `{}` is declared more than once", concept.id));
+                problems.push(format!(
+                    "concept `{}` is declared more than once",
+                    concept.id
+                ));
             }
             for property in &concept.properties {
                 check_type(
@@ -552,13 +569,13 @@ impl Ontology {
                     &format!("parameter `{}.{}`", operation.id, param.name),
                     &mut problems,
                 );
-                if let Some(default) = &param.default {
-                    if let Err(e) = param.ty.check(default) {
-                        problems.push(format!(
-                            "default for `{}.{}` is not of its own type: {e}",
-                            operation.id, param.name
-                        ));
-                    }
+                if let Some(default) = &param.default
+                    && let Err(e) = param.ty.check(default)
+                {
+                    problems.push(format!(
+                        "default for `{}.{}` is not of its own type: {e}",
+                        operation.id, param.name
+                    ));
                 }
                 if let Some(hint) = param.sampled_within {
                     let declared = match &param.ty {
@@ -611,8 +628,7 @@ impl Ontology {
                             ));
                         }
                         Term::Fact { name }
-                            if !facts.contains(&name.as_str())
-                                && !name.starts_with("history.") =>
+                            if !facts.contains(&name.as_str()) && !name.starts_with("history.") =>
                         {
                             problems.push(format!(
                                 "operation `{}` requires fact `{name}`, which is not declared",
@@ -746,7 +762,9 @@ mod tests {
     fn a_read_only_operation_that_claims_an_effect_is_caught() {
         let mut ontology = sample();
         ontology.operations[0].mutates = false;
-        ontology.operations[0].effects.push(Effect::creates("mesh", 1));
+        ontology.operations[0]
+            .effects
+            .push(Effect::creates("mesh", 1));
 
         let problems = ontology.validate().unwrap_err();
         assert!(
@@ -770,13 +788,11 @@ mod tests {
     #[test]
     fn a_precondition_on_an_undeclared_fact_is_caught() {
         let mut ontology = sample();
-        ontology.operations[0]
-            .requires
-            .push(Predicate::new(
-                Term::fact("document.colour"),
-                Cmp::Eq,
-                Term::constant(1.0),
-            ));
+        ontology.operations[0].requires.push(Predicate::new(
+            Term::fact("document.colour"),
+            Cmp::Eq,
+            Term::constant(1.0),
+        ));
         assert!(
             ontology
                 .validate()

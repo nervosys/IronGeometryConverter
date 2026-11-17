@@ -15,7 +15,7 @@ than only converted.
                                  │
         ┌────────────────────────┴────────────────────────┐
         │              IronGeometryConverter              │
-        │  12 formats · repair · tiling · encodings ·     │
+        │  24 formats · repair · tiling · encodings ·     │
         │  gradients                                      │
         └──────┬──────────────────────────────────┬───────┘
                │                                  │
@@ -179,8 +179,9 @@ advertising file operations it would always decline.
 
 ### 3. Formats that keep what matters
 
-Twelve formats, read and written, with a `Document` in the middle so N formats
-need N readers and N writers rather than N² converters.
+Twelve formats read and written, and twelve native CAD formats read, with a
+`Document` in the middle so N formats need N readers and N writers rather than
+N² converters.
 
 | Format | Keeps |
 |---|---|
@@ -194,6 +195,14 @@ need N readers and N writers rather than N² converters.
 | DXF | 3-D faces, polylines, `$INSUNITS` |
 | XYZ / PCD | points with intensity and colour |
 | IGX | everything, tiled and streamable |
+| IGES, ACIS, Rhino, SolidWorks, CATIA V5, NX, Creo, Inventor, Fusion 360, FreeCAD, Creo View, USDC/USDZ | **read**: bodies meshed watertight from exact geometry, assemblies as scenes, in millimetres |
+
+The native CAD formats are decoded by
+[cadmpeg](https://github.com/cadmpeg/cadmpeg), a clean-room Apache-2.0
+library, and are read-only. How much of a file arrives depends on how far
+cadmpeg's decoder for that format has come — IGES and STEP are mature, NX and
+Creo are early — and every import records the support level and what was lost.
+See [docs/FORMATS.md](docs/FORMATS.md#native-cad-formats).
 
 The part most converters get wrong is not the triangles — it is the *context*.
 [`CoordinateFrame`](crates/iron-core/src/units.rs) carries units, up-axis and
@@ -359,7 +368,7 @@ every host with no binding work at all. See [docs/PLUGINS.md](docs/PLUGINS.md).
 | `iron-core` | Ids, units, tolerances, linear algebra generic over `Scalar` |
 | `iron-geom` | Mesh, point cloud, NURBS, B-rep, scene, document |
 | `iron-store` | Content-addressed chunks, tiling, the `.igx` container |
-| `iron-formats` | Detection, twelve readers and writers, the post-process pipeline |
+| `iron-formats` | Detection, twelve readers and writers plus twelve native CAD readers, the post-process pipeline |
 | `iron-ops` | Repair, smoothing, mass properties, element quality, decimation, subdivision, BVH queries, losses, the optimiser |
 | `iron-encode` | Surface sampling, signed distance, occupancy, fitting losses, `.npy` — geometry as a model reads it |
 | `iron-ontology` | Schema, actions, the world trait, the conformance harness |

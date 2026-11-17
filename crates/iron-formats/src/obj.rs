@@ -71,7 +71,11 @@ fn parse_floats(words: &[&str], line: usize) -> Result<Vec<f64>> {
         .iter()
         .map(|w| {
             w.parse::<f64>().map_err(|_| {
-                IronError::parse("obj", Location::Line(line), format!("`{w}` is not a number"))
+                IronError::parse(
+                    "obj",
+                    Location::Line(line),
+                    format!("`{w}` is not a number"),
+                )
             })
         })
         .collect()
@@ -197,10 +201,13 @@ impl Importer for ObjImporter {
                 }
                 "usemtl" => {
                     let name = words.get(1).unwrap_or(&"default").to_string();
-                    let index = material_names.iter().position(|m| *m == name).unwrap_or_else(|| {
-                        material_names.push(name.clone());
-                        material_names.len() - 1
-                    });
+                    let index = material_names
+                        .iter()
+                        .position(|m| *m == name)
+                        .unwrap_or_else(|| {
+                            material_names.push(name.clone());
+                            material_names.len() - 1
+                        });
                     current.active_material = index as i64;
                 }
                 "mtllib" => {
@@ -235,9 +242,7 @@ impl Importer for ObjImporter {
             material_ids.push(document.add_material(material));
         }
         if let Some(library) = material_library {
-            document
-                .metadata
-                .insert("mtllib".into(), library.clone());
+            document.metadata.insert("mtllib".into(), library.clone());
             if loaded.is_empty() && !material_names.is_empty() {
                 document.record(
                     "import_obj",
@@ -393,44 +398,44 @@ fn parse_mtl(text: &str) -> BTreeMap<String, Material> {
                 }
             }
             "d" | "Tr" => {
-                if let Some(m) = current.as_mut() {
-                    if let Some(v) = floats(&words[1..]).first() {
-                        // `Tr` is transparency, `d` is dissolve — the same
-                        // quantity written the opposite way round, which is a
-                        // classic source of models that import fully invisible.
-                        m.base_color[3] = if words[0] == "Tr" { 1.0 - v } else { *v };
-                    }
+                if let Some(m) = current.as_mut()
+                    && let Some(v) = floats(&words[1..]).first()
+                {
+                    // `Tr` is transparency, `d` is dissolve — the same
+                    // quantity written the opposite way round, which is a
+                    // classic source of models that import fully invisible.
+                    m.base_color[3] = if words[0] == "Tr" { 1.0 - v } else { *v };
                 }
             }
             "Ni" => {
-                if let Some(m) = current.as_mut() {
-                    if let Some(v) = floats(&words[1..]).first() {
-                        m.ior = *v;
-                    }
+                if let Some(m) = current.as_mut()
+                    && let Some(v) = floats(&words[1..]).first()
+                {
+                    m.ior = *v;
                 }
             }
             "Ns" => {
-                if let Some(m) = current.as_mut() {
-                    if let Some(v) = floats(&words[1..]).first() {
-                        // Phong exponent to roughness, by the usual approximate
-                        // inversion. Exact conversion does not exist; this at
-                        // least preserves the ordering of shiny to matte.
-                        m.roughness = (1.0 - (v / 1000.0).clamp(0.0, 1.0).sqrt()).clamp(0.0, 1.0);
-                    }
+                if let Some(m) = current.as_mut()
+                    && let Some(v) = floats(&words[1..]).first()
+                {
+                    // Phong exponent to roughness, by the usual approximate
+                    // inversion. Exact conversion does not exist; this at
+                    // least preserves the ordering of shiny to matte.
+                    m.roughness = (1.0 - (v / 1000.0).clamp(0.0, 1.0).sqrt()).clamp(0.0, 1.0);
                 }
             }
             "map_Kd" => {
-                if let Some(m) = current.as_mut() {
-                    if let Some(path) = words.last() {
-                        m.textures.insert("base_color".into(), path.to_string());
-                    }
+                if let Some(m) = current.as_mut()
+                    && let Some(path) = words.last()
+                {
+                    m.textures.insert("base_color".into(), path.to_string());
                 }
             }
             "map_Bump" | "bump" | "norm" => {
-                if let Some(m) = current.as_mut() {
-                    if let Some(path) = words.last() {
-                        m.textures.insert("normal".into(), path.to_string());
-                    }
+                if let Some(m) = current.as_mut()
+                    && let Some(path) = words.last()
+                {
+                    m.textures.insert("normal".into(), path.to_string());
                 }
             }
             _ => {}
@@ -511,12 +516,8 @@ impl Exporter for ObjExporter {
                     let corner = start + k;
                     match (&uvs, &corner_normals) {
                         (Some(_), Some(_)) => {
-                            let _ = write!(
-                                out,
-                                " {v}/{}/{}",
-                                uv_base + corner,
-                                normal_base + corner
-                            );
+                            let _ =
+                                write!(out, " {v}/{}/{}", uv_base + corner, normal_base + corner);
                         }
                         (Some(_), None) => {
                             let _ = write!(out, " {v}/{}", uv_base + corner);
@@ -604,7 +605,10 @@ mod tests {
     #[test]
     fn the_most_negative_index_is_an_error_not_an_overflow() {
         let err = read("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -9223372036854775808 1 2\n").unwrap_err();
-        assert!(err.to_string().contains("counts back past the start"), "{err}");
+        assert!(
+            err.to_string().contains("counts back past the start"),
+            "{err}"
+        );
     }
 
     /// A UTF-8 byte-order mark made the first keyword `\u{FEFF}v`, which matched
@@ -659,10 +663,7 @@ mod tests {
     #[test]
     fn faces_may_omit_texture_coordinates_but_give_normals() {
         let doc = read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n").unwrap();
-        let normals = doc.meshes[0]
-            .attributes
-            .get(names::NORMAL)
-            .unwrap();
+        let normals = doc.meshes[0].attributes.get(names::NORMAL).unwrap();
         assert_eq!(normals.domain, Domain::Corner);
         assert_eq!(normals.len(), 3);
         assert!(doc.meshes[0].attributes.get(names::UV).is_none());
@@ -709,9 +710,7 @@ mod tests {
             .unwrap();
 
         let bytes = ObjExporter.write(&doc, &ExportContext::default()).unwrap();
-        let back = ObjImporter
-            .read(&bytes, &ImportContext::default())
-            .unwrap();
+        let back = ObjImporter.read(&bytes, &ImportContext::default()).unwrap();
 
         assert_eq!(back.meshes[0].num_faces(), 6);
         assert!(!back.meshes[0].is_triangulated());
@@ -728,7 +727,11 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         let steel = &parsed["steel"];
         assert_eq!(steel.base_color[0], 0.5);
-        assert!(steel.roughness < 0.1, "Ns 900 is shiny, got {}", steel.roughness);
+        assert!(
+            steel.roughness < 0.1,
+            "Ns 900 is shiny, got {}",
+            steel.roughness
+        );
         assert_eq!(steel.textures["base_color"], "steel.png");
 
         let glass = &parsed["glass"];

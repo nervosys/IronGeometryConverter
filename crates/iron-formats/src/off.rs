@@ -43,7 +43,10 @@ impl Importer for OffImporter {
             }
         }
 
-        let magic = lines.first().and_then(|(_, w)| w.first().copied()).unwrap_or("");
+        let magic = lines
+            .first()
+            .and_then(|(_, w)| w.first().copied())
+            .unwrap_or("");
         if !matches!(magic, "OFF" | "COFF" | "NOFF" | "CNOFF" | "STOFF") {
             return Err(IronError::parse(
                 "off",
@@ -200,7 +203,10 @@ impl Importer for OffImporter {
                 .unwrap_or(CoordinateFrame::UNITLESS_Z_UP),
         );
         document.add_mesh_node(mesh, None)?;
-        document.record("import_off", format!("{vertex_count} vertices, {face_count} faces"));
+        document.record(
+            "import_off",
+            format!("{vertex_count} vertices, {face_count} faces"),
+        );
         Ok(document)
     }
 }
@@ -216,12 +222,12 @@ impl Exporter for OffExporter {
     fn write(&self, document: &Document<f64>, _: &ExportContext) -> Result<Vec<u8>> {
         let mut combined = Mesh::<f64>::new();
         for (geometry, matrix) in document.scene.flatten() {
-            if let GeometryRef::Mesh(id) = geometry {
-                if let Some(mesh) = document.mesh(id) {
-                    let mut placed = mesh.clone();
-                    placed.transform(&matrix);
-                    combined.append(&placed);
-                }
+            if let GeometryRef::Mesh(id) = geometry
+                && let Some(mesh) = document.mesh(id)
+            {
+                let mut placed = mesh.clone();
+                placed.transform(&matrix);
+                combined.append(&placed);
             }
         }
 
@@ -233,7 +239,12 @@ impl Exporter for OffExporter {
         );
         // The edge count is written as 0, which is what every modern writer does
         // and what every reader worth using ignores.
-        let _ = writeln!(out, "{} {} 0", combined.num_vertices(), combined.num_faces());
+        let _ = writeln!(
+            out,
+            "{} {} 0",
+            combined.num_vertices(),
+            combined.num_faces()
+        );
         for p in &combined.positions {
             let _ = writeln!(out, "{} {} {}", p.x(), p.y(), p.z());
         }
@@ -268,10 +279,12 @@ mod tests {
     /// `memory allocation of 96000000000 bytes failed`.
     #[test]
     fn a_declared_count_no_file_could_hold_is_refused_not_reserved() {
-        let error = read("OFF
+        let error = read(
+            "OFF
 4000000000 0 0
-")
-            .expect_err("a 19-byte file claiming four billion vertices was accepted");
+",
+        )
+        .expect_err("a 19-byte file claiming four billion vertices was accepted");
         assert!(!format!("{error}").is_empty());
     }
 
@@ -362,10 +375,7 @@ mod tests {
 
     #[test]
     fn comments_and_quads_are_handled() {
-        let doc = read(
-            "OFF\n# a comment\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n",
-        )
-        .unwrap();
+        let doc = read("OFF\n# a comment\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n").unwrap();
         assert!(!doc.meshes[0].is_triangulated());
         assert!((doc.meshes[0].surface_area() - 1.0).abs() < 1e-12);
     }
