@@ -926,16 +926,21 @@ fn texture_references_alpha_and_extensions_round_trip() {
 }
 
 #[test]
-fn an_embedded_image_is_counted_rather_than_silently_lost() {
+fn an_embedded_image_is_referenced_not_dropped_and_an_absent_one_is_counted() {
     let json = json!({
         "asset": {"version": "2.0"},
-        "images": [{"uri": "data:image/png;base64,AAAA"}],
-        "textures": [{"source": 0}],
-        "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}]
+        "images": [{"uri": "data:image/png;base64,AAAA"}, {"name": "empty"}],
+        "textures": [{"source": 0}, {"source": 1}],
+        "materials": [{"pbrMetallicRoughness": {
+            "baseColorTexture": {"index": 0},
+            "metallicRoughnessTexture": {"index": 1}
+        }}]
     });
     let doc = read_json(&json).unwrap();
-    assert!(doc.materials[0].textures.is_empty());
-    assert!(said(&doc, "embedded"), "{:?}", doc.provenance);
+    let textures = &doc.materials[0].textures;
+    assert_eq!(textures["base_color"], "embedded:0");
+    assert!(!textures.contains_key("metallic_roughness"));
+    assert!(said(&doc, "does not contain"), "{:?}", doc.provenance);
 }
 
 /// An engine attribute `field` travels as glTF's `_field` and comes back as
@@ -1029,4 +1034,232 @@ fn percent_decoding_does_not_split_a_character() {
         percent_decode(&percent_encode("tex dir/é.png")),
         "tex dir/é.png"
     );
+}
+
+/// A GLB with one triangle and one image in the binary chunk's second view.
+fn glb_with_embedded_image(image: &[u8], mime: Option<&str>, view_length: usize) -> Vec<u8> {
+    let mut bin = f32_bytes(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    bin.extend(f32_bytes(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]));
+    let image_offset = bin.len();
+    bin.extend_from_slice(image);
+    pad4(&mut bin);
+    let mut image_json = json!({ "bufferView": 2, "name": "label" });
+    if let Some(mime) = mime {
+        image_json["mimeType"] = json!(mime);
+    }
+    let json_doc = json!({
+        "asset": { "version": "2.0" },
+        "scene": 0,
+        "scenes": [{ "nodes": [0] }],
+        "nodes": [{ "mesh": 0 }],
+        "meshes": [{ "primitives": [{
+            "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "material": 0
+        }] }],
+        "materials": [{
+            "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } },
+            "extensions": { "KHR_materials_unlit": {} }
+        }],
+        "textures": [{ "source": 0 }],
+        "images": [image_json],
+        "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+              "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0] },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2" }
+        ],
+        "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 36, "byteLength": 24 },
+            { "buffer": 0, "byteOffset": image_offset, "byteLength": view_length }
+        ],
+        "buffers": [{ "byteLength": bin.len() }],
+        "extensionsUsed": ["KHR_materials_unlit"]
+    });
+    let mut json_bytes = json_doc.to_string().into_bytes();
+    while !json_bytes.len().is_multiple_of(4) {
+        json_bytes.push(b' ');
+    }
+    let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    let mut out = Vec::new();
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&CHUNK_JSON.to_le_bytes());
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
+    out.extend_from_slice(&bin);
+    out
+}
+
+#[test]
+fn a_glb_image_in_a_buffer_view_is_exposed_as_encoded_bytes() {
+    let png = b"\x89PNG\r\n\x1a\nnot really a png";
+    let glb = glb_with_embedded_image(png, Some("image/png"), png.len());
+    let (doc, images) = GltfImporter::glb()
+        .read_with_images(&glb, &ImportContext::default())
+        .unwrap();
+    assert_eq!(images.len(), 1);
+    let image = images[0].as_ref().unwrap();
+    assert_eq!(image.bytes, png);
+    assert_eq!(image.mime_type, "image/png");
+    assert_eq!(image.name.as_deref(), Some("label"));
+    assert_eq!(
+        doc.materials[0]
+            .textures
+            .get("base_color")
+            .map(String::as_str),
+        Some("embedded:0")
+    );
+    assert_eq!(parse_embedded_reference("embedded:0"), Some(0));
+    // Embedded images are no longer reported as lost.
+    assert!(!said(&doc, "embedded in the file"));
+}
+
+#[test]
+fn an_image_without_a_mime_type_is_sniffed_from_its_bytes() {
+    let glb = glb_with_embedded_image(&[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3], None, 7);
+    let (_, images) = GltfImporter::glb()
+        .read_with_images(&glb, &ImportContext::default())
+        .unwrap();
+    assert_eq!(images[0].as_ref().unwrap().mime_type, "image/jpeg");
+}
+
+#[test]
+fn a_data_uri_image_is_exposed_and_a_file_uri_image_is_not() {
+    let png = b"\x89PNGdata";
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "materials": [{
+            "pbrMetallicRoughness": {
+                "baseColorTexture": { "index": 0 },
+                "metallicRoughnessTexture": { "index": 1 }
+            }
+        }],
+        "textures": [{ "source": 0 }, { "source": 1 }],
+        "images": [
+            { "uri": format!("data:image/png;base64,{}", encode_base64(png)) },
+            { "uri": "maps/mr.png" }
+        ]
+    });
+    let (doc, images) = GltfImporter::json()
+        .read_with_images(value.to_string().as_bytes(), &ImportContext::default())
+        .unwrap();
+    assert_eq!(images[0].as_ref().unwrap().bytes, png);
+    assert_eq!(images[0].as_ref().unwrap().mime_type, "image/png");
+    assert!(images[1].is_none());
+    let textures = &doc.materials[0].textures;
+    assert_eq!(textures["base_color"], "embedded:0");
+    assert_eq!(textures["metallic_roughness"], "maps/mr.png");
+}
+
+#[test]
+fn a_percent_encoded_data_uri_keeps_its_binary_bytes() {
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "images": [{ "uri": "data:image/png,%89PNG%0D%0A%1A%0A%FF%00" }]
+    });
+    let (_, images) = GltfImporter::json()
+        .read_with_images(value.to_string().as_bytes(), &ImportContext::default())
+        .unwrap();
+    assert_eq!(
+        images[0].as_ref().unwrap().bytes,
+        b"\x89PNG\r\n\x1a\n\xff\x00"
+    );
+}
+
+#[test]
+fn images_aliasing_one_view_cannot_multiply_the_copy() {
+    // Three images name the same view, which fills the whole buffer: the
+    // first is copied, the rest would exceed the buffers' total size.
+    let bin = b"\x89PNG\r\n\x1a\nabcdefgh";
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "buffers": [{
+            "byteLength": bin.len(),
+            "uri": format!("data:application/octet-stream;base64,{}", encode_base64(bin))
+        }],
+        "bufferViews": [{ "buffer": 0, "byteLength": bin.len() }],
+        "images": [
+            { "bufferView": 0, "mimeType": "image/png" },
+            { "bufferView": 0, "mimeType": "image/png" },
+            { "bufferView": 0, "mimeType": "image/png" }
+        ]
+    });
+    let (_, images) = GltfImporter::json()
+        .read_with_images(value.to_string().as_bytes(), &ImportContext::default())
+        .unwrap();
+    assert_eq!(images[0].as_ref().unwrap().bytes, bin);
+    assert!(images[1].is_none() && images[2].is_none());
+}
+
+#[test]
+fn an_image_view_past_the_buffer_is_not_exposed() {
+    // The view claims far more bytes than the buffer holds.
+    let glb = glb_with_embedded_image(b"\x89PNG....", Some("image/png"), 9999);
+    if let Ok((_, images)) = GltfImporter::glb().read_with_images(&glb, &ImportContext::default()) {
+        assert!(images[0].is_none());
+    }
+}
+
+#[test]
+fn khr_materials_unlit_sets_the_unlit_extra_and_survives_a_round_trip() {
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "materials": [
+            { "extensions": { "KHR_materials_unlit": {} } },
+            { "name": "lit" }
+        ],
+        "extensionsUsed": ["KHR_materials_unlit"]
+    });
+    let doc = read_json(&value).unwrap();
+    assert_eq!(
+        doc.materials[0].extras.get("unlit").map(String::as_str),
+        Some("true")
+    );
+    assert!(!doc.materials[1].extras.contains_key("unlit"));
+    assert!(!said(&doc, "KHR_materials_unlit"));
+
+    let written = write_json(&doc);
+    assert!(written["materials"][0]["extensions"]["KHR_materials_unlit"].is_object());
+    assert!(written["materials"][1]["extensions"]["KHR_materials_unlit"].is_null());
+    assert!(
+        written["extensionsUsed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "KHR_materials_unlit")
+    );
+    // Not duplicated as a free-form extra.
+    assert!(written["materials"][0]["extras"]["unlit"].is_null());
+}
+
+#[test]
+fn a_real_asset_with_embedded_textures_exposes_them() {
+    // The igv repository's reference data; skipped where it is not checked out.
+    let Ok(dir) = std::env::var("IGV_F3D_DATA") else {
+        return;
+    };
+    let path = std::path::Path::new(&dir).join("WaterBottle.glb");
+    let Ok(bytes) = std::fs::read(&path) else {
+        return;
+    };
+    let (doc, images) = GltfImporter::glb()
+        .read_with_images(&bytes, &ImportContext::default())
+        .unwrap();
+    assert!(images.iter().flatten().count() >= 4);
+    for image in images.iter().flatten() {
+        let known = ["image/png", "image/jpeg"].contains(&image.mime_type.as_str());
+        assert!(known, "{}", image.mime_type);
+        let magic = image.bytes.starts_with(&[0x89, b'P', b'N', b'G'])
+            || image.bytes.starts_with(&[0xFF, 0xD8]);
+        assert!(magic);
+    }
+    assert!(
+        doc.materials[0]
+            .textures
+            .values()
+            .all(|t| parse_embedded_reference(t).is_some())
+    );
+    assert!(doc.materials[0].textures.contains_key("base_color"));
 }

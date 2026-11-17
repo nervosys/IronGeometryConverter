@@ -78,6 +78,12 @@ pub enum Format {
     CreoView,
     /// USD in its binary crate form (`.usdc`), or packaged (`.usdz`).
     UsdBinary,
+    /// 3D Manufacturing Format: a zip of XML parts. Read-only.
+    ThreeMf,
+    /// 3D Gaussian splats, antimatter15 `.splat` (no header, extension-detected).
+    Splat,
+    /// 3D Gaussian splats, Niantic SPZ (gzip-compressed).
+    Spz,
 }
 
 /// A capacity to reserve for a count a file declared about itself.
@@ -131,6 +137,9 @@ impl Format {
         Format::CatiaPart,
         Format::CreoView,
         Format::UsdBinary,
+        Format::ThreeMf,
+        Format::Splat,
+        Format::Spz,
     ];
 
     /// A short, stable name, used by the CLI and the agent interface.
@@ -162,6 +171,9 @@ impl Format {
             Self::CatiaPart => "catpart",
             Self::CreoView => "pvz",
             Self::UsdBinary => "usdc",
+            Self::ThreeMf => "3mf",
+            Self::Splat => "splat",
+            Self::Spz => "spz",
         }
     }
 
@@ -219,6 +231,9 @@ impl Format {
             Self::CatiaPart => "CATPart",
             Self::CreoView => "pvz",
             Self::UsdBinary => "usdc",
+            Self::ThreeMf => "3mf",
+            Self::Splat => "splat",
+            Self::Spz => "spz",
         }
     }
 
@@ -251,6 +266,9 @@ impl Format {
             "prt" => &[Format::NxPart, Format::CreoPart],
             "catpart" => &[Format::CatiaPart],
             "pvz" => &[Format::CreoView],
+            "3mf" => &[Format::ThreeMf],
+            "splat" => &[Format::Splat],
+            "spz" => &[Format::Spz],
             _ => &[],
         }
     }
@@ -303,8 +321,8 @@ impl Format {
         match self {
             Self::StlAscii | Self::StlBinary | Self::Off => Carries::TrianglesOnly,
             Self::Obj | Self::PlyAscii | Self::PlyBinary => Carries::MeshWithAttributes,
-            Self::Gltf | Self::Glb | Self::Usda => Carries::SceneWithMaterials,
-            Self::Xyz | Self::Pcd => Carries::PointsOnly,
+            Self::Gltf | Self::Glb | Self::Usda | Self::ThreeMf => Carries::SceneWithMaterials,
+            Self::Xyz | Self::Pcd | Self::Splat | Self::Spz => Carries::PointsOnly,
             Self::Dxf => Carries::CurvesAndFacets,
             Self::Step
             | Self::Iges
@@ -455,6 +473,20 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
     }
     if head.starts_with(b"ISO-10303-21") {
         return certain(Format::Step, "starts with the ISO 10303-21 header");
+    }
+    if head.starts_with(b"PK") {
+        // A zip. 3MF names its model part in the first local headers; where it
+        // is not in the bytes seen, the extension is enough.
+        if head.windows(16).any(|w| w == b"3D/3dmodel.model") {
+            return certain(Format::ThreeMf, "a zip package containing 3D/3dmodel.model");
+        }
+        if candidates.contains(&Format::ThreeMf) {
+            return Some(Detection {
+                format: Format::ThreeMf,
+                confidence: Confidence::Likely,
+                reason: "a zip package, with the 3MF extension",
+            });
+        }
     }
     if head.starts_with(b"PXR-USDC") {
         return certain(Format::UsdBinary, "starts with the USD crate magic");

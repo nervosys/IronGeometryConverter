@@ -39,6 +39,7 @@
 //! | per-primitive materials | per-node or per-face material | both ways |
 //! | metallic-roughness PBR, alpha mode, texture URIs | [`Material`] | both ways |
 //! | `KHR_materials_emissive_strength`, `KHR_materials_ior`, `KHR_mesh_quantization` | folded into the values | both ways |
+//! | `KHR_materials_unlit` | material extra `unlit` = `true` | both ways |
 //! | `extras` on nodes and materials | metadata / extras | both ways |
 //!
 //! Corner- and face-domain attributes — an OBJ's UV seams, flat normals, a
@@ -55,9 +56,13 @@
 //! - **Skins, animations, morph targets, cameras.** This engine moves vertices
 //!   by optimisation, not by rig; `JOINTS_n` and `WEIGHTS_n` mean nothing
 //!   without the skin they index.
-//! - **Embedded images.** [`Material`] holds texture *references*. An image
-//!   carried inside the file's buffers is counted and dropped; one beside it on
-//!   disk keeps its URI and is written back out.
+//! - **Embedded images in the document.** [`Material`] holds texture
+//!   *references*, and the document has nowhere to keep pixels. An image beside
+//!   the file keeps its relative path and is written back out. An image carried
+//!   inside the file (a GLB buffer view, or a `data:` URI) is referred to as
+//!   `embedded:<glTF image index>`, and its still-encoded bytes are returned
+//!   alongside the document by [`GltfImporter::read_with_images`]. The writer
+//!   does not re-embed them.
 //! - **Compression extensions** (Draco, meshopt). A file that *requires* one is
 //!   refused by name, because reading it without would not fail: the compressed
 //!   accessors carry no buffer view, which the specification defines as zeros,
@@ -108,6 +113,7 @@ const MAX_NODE_DEPTH: usize = 1024;
 const SUPPORTED_EXTENSIONS: &[&str] = &[
     "KHR_materials_emissive_strength",
     "KHR_materials_ior",
+    "KHR_materials_unlit",
     "KHR_mesh_quantization",
 ];
 
@@ -290,6 +296,89 @@ impl GltfImporter {
     pub fn glb() -> Self {
         Self { binary: true }
     }
+}
+
+/// An image stored inside a glTF file, still encoded.
+///
+/// Returned by [`GltfImporter::read_with_images`]. No decoding happens here:
+/// `bytes` is the PNG or JPEG exactly as the file holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedImage {
+    /// The image's `name`, if the file gave one.
+    pub name: Option<String>,
+    /// `image/png`, `image/jpeg`, ... From the file's `mimeType`, the `data:`
+    /// header, or failing both, the bytes' own signature.
+    pub mime_type: String,
+    /// The encoded image.
+    pub bytes: Vec<u8>,
+}
+
+/// The texture reference a material uses for glTF image `index` when that
+/// image is embedded in the file.
+pub fn embedded_reference(index: usize) -> String {
+    format!("embedded:{index}")
+}
+
+/// The image index in an `embedded:<n>` texture reference.
+pub fn parse_embedded_reference(reference: &str) -> Option<usize> {
+    reference.strip_prefix("embedded:")?.parse().ok()
+}
+
+fn sniff_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        "image/jpeg"
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+/// One image's embedded bytes, if the image is embedded.
+///
+/// `budget` is how many more bytes may be copied out of the buffers. Images
+/// may share a buffer view, and a file of thousands of image entries naming
+/// one large view would otherwise copy it thousands of times. A legitimate
+/// file's images occupy distinct bytes, so the buffers' total size is a bound
+/// it never reaches; past it, the image is left unread.
+fn embedded_image(assets: &Assets, image: &Value, budget: &mut usize) -> Option<EmbeddedImage> {
+    let name = image["name"].as_str().map(str::to_string);
+    let declared = image["mimeType"].as_str().map(str::to_string);
+    let (bytes, header_mime) = if let Some(uri) = image["uri"].as_str() {
+        let rest = uri.strip_prefix("data:")?;
+        let (header, payload) = rest.split_once(',')?;
+        let mime = header.split(';').next().filter(|m| !m.is_empty());
+        let bytes = if header.ends_with(";base64") {
+            decode_base64(payload)?
+        } else {
+            percent_decode_bytes(payload)
+        };
+        (bytes, mime.map(str::to_string))
+    } else {
+        let view = assets.json.pointer(&format!(
+            "/bufferViews/{}",
+            json_usize(&image["bufferView"])?
+        ))?;
+        let buffer = assets.buffers.get(json_usize(&view["buffer"])?)?;
+        let start = match view.get("byteOffset") {
+            None => 0,
+            Some(v) => json_usize(v)?,
+        };
+        let end = start.checked_add(json_usize(&view["byteLength"])?)?;
+        let slice = buffer.get(start..end)?;
+        *budget = budget.checked_sub(slice.len())?;
+        (slice.to_vec(), None)
+    };
+    let mime_type = declared
+        .or(header_mime)
+        .unwrap_or_else(|| sniff_mime(&bytes).to_string());
+    Some(EmbeddedImage {
+        name,
+        mime_type,
+        bytes,
+    })
 }
 
 /// Split a GLB into its JSON and binary chunks.
@@ -1031,6 +1120,9 @@ fn read_material(
     if let Some(ior) = extensions["KHR_materials_ior"]["ior"].as_f64() {
         material.ior = ior as f32;
     }
+    if extensions["KHR_materials_unlit"].is_object() {
+        material.extras.insert("unlit".into(), "true".into());
+    }
     material.double_sided = entry["doubleSided"].as_bool().unwrap_or(false);
 
     if let Some(mode @ ("MASK" | "BLEND")) = entry["alphaMode"].as_str() {
@@ -1173,6 +1265,23 @@ impl Importer for GltfImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
+        self.read_with_images(bytes, context).map(|(doc, _)| doc)
+    }
+}
+
+impl GltfImporter {
+    /// Read the document and the images the file embeds.
+    ///
+    /// The second value is indexed by glTF image index: `Some` for an image
+    /// stored in a buffer view or a `data:` URI, `None` for one referenced by
+    /// file path (which the material keeps as a relative path). A material
+    /// texture slot refers to entry `i` as `"embedded:<i>"`.
+    #[allow(clippy::type_complexity)]
+    pub fn read_with_images(
+        &self,
+        bytes: &[u8],
+        context: &ImportContext,
+    ) -> Result<(Document<f64>, Vec<Option<EmbeddedImage>>)> {
         let (json, embedded) = if self.binary {
             split_glb(bytes)?
         } else {
@@ -1193,15 +1302,27 @@ impl Importer for GltfImporter {
 
         // Images: a URI beside the file is a reference the document can keep;
         // an image inside the file's own buffers is not.
+        let mut budget: usize = assets.buffers.iter().map(Vec::len).sum();
+        let embedded_images: Vec<Option<EmbeddedImage>> = json["images"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|image| embedded_image(&assets, image, &mut budget))
+            .collect();
         let images: Vec<Option<String>> = json["images"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|image| {
-                image["uri"]
-                    .as_str()
-                    .filter(|u| !u.starts_with("data:"))
-                    .map(percent_decode)
+            .enumerate()
+            .map(|(i, image)| {
+                if embedded_images[i].is_some() {
+                    Some(embedded_reference(i))
+                } else {
+                    image["uri"]
+                        .as_str()
+                        .filter(|u| !u.starts_with("data:"))
+                        .map(percent_decode)
+                }
             })
             .collect();
 
@@ -1361,7 +1482,7 @@ impl Importer for GltfImporter {
                 document.materials.len()
             ),
         );
-        Ok(document)
+        Ok((document, embedded_images))
     }
 }
 
@@ -1577,7 +1698,7 @@ fn record_omissions(
     }
     if omitted.embedded_images > 0 {
         lines.push(format!(
-            "{} texture slot(s) name an image embedded in the file, which a material reference cannot hold",
+            "{} texture slot(s) name an image the file does not contain",
             omitted.embedded_images
         ));
     }
@@ -1610,6 +1731,12 @@ fn record_omissions(
 /// which panics when a `%` is followed by a multi-byte character — the slice
 /// ends inside it.
 fn percent_decode(text: &str) -> String {
+    String::from_utf8_lossy(&percent_decode_bytes(text)).into_owned()
+}
+
+/// Percent-decode to raw bytes: a `data:` URI without `;base64` can carry
+/// binary (`%89PNG...`), which a detour through UTF-8 would corrupt.
+fn percent_decode_bytes(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1627,7 +1754,7 @@ fn percent_decode(text: &str) -> String {
         out.push(bytes[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 /// Escape a relative reference for use as a glTF URI. Absolute URIs and data
@@ -1987,7 +2114,7 @@ impl TextureTable {
 fn is_interpreted_extra(key: &str) -> bool {
     matches!(
         key,
-        "alpha_mode" | "alpha_cutoff" | "normal_scale" | "occlusion_strength"
+        "alpha_mode" | "alpha_cutoff" | "normal_scale" | "occlusion_strength" | "unlit"
     ) || key.ends_with("_texcoord")
 }
 
@@ -1998,6 +2125,10 @@ fn material_json(
 ) -> Value {
     let mut texture = |slot: &str| -> Option<Value> {
         let uri = material.textures.get(slot)?;
+        // Pixels held by the source file are not in the document.
+        if parse_embedded_reference(uri).is_some() {
+            return None;
+        }
         let mut info = json!({ "index": table.texture(uri) });
         if let Some(set) = material
             .extras
@@ -2069,6 +2200,14 @@ fn material_json(
     if (material.ior - 1.5).abs() > 1e-6 {
         extensions.insert("KHR_materials_ior".into(), json!({ "ior": material.ior }));
         used.insert("KHR_materials_ior");
+    }
+    if material
+        .extras
+        .get("unlit")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    {
+        extensions.insert("KHR_materials_unlit".into(), json!({}));
+        used.insert("KHR_materials_unlit");
     }
     if !extensions.is_empty() {
         out["extensions"] = Value::Object(extensions);

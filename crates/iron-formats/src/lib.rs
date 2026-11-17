@@ -31,6 +31,7 @@
 //! | DXF | yes | yes | 3-D faces, polylines, drawing units |
 //! | XYZ / PCD | yes | yes | points with intensity and colour |
 //! | IGX | yes | yes | everything, tiled and streamable |
+//! | 3MF | yes | — | meshes, components, build transforms, units, base materials, colours |
 //! | IGES, ACIS (SAT/SAB), Rhino 3DM | yes | — | exact solids, meshed on read |
 //! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
 //! | Fusion 360, FreeCAD, Creo View, USDC/USDZ | yes | — | solids or scenes, meshed on read |
@@ -75,8 +76,11 @@ pub mod ply;
 pub mod points;
 pub mod postprocess;
 pub mod registry;
+pub mod splat;
+pub mod spz;
 pub mod step;
 pub mod stl;
+pub mod threemf;
 pub mod usda;
 
 pub use format::{Carries, Confidence, Detection, Format, detect, detect_path};
@@ -102,6 +106,9 @@ impl Registry {
         registry.register_importer(Arc::new(usda::UsdaImporter));
         registry.register_importer(Arc::new(dxf::DxfImporter));
         registry.register_importer(Arc::new(igx::IgxImporter));
+        registry.register_importer(Arc::new(threemf::ThreeMfImporter));
+        registry.register_importer(Arc::new(splat::SplatImporter));
+        registry.register_importer(Arc::new(spz::SpzImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {
             registry.register_importer(Arc::new(cad::CadImporter::new(format)));
@@ -196,7 +203,10 @@ mod tests {
     #[test]
     fn every_declared_format_has_a_writer() {
         let registry = Registry::with_builtins();
-        for format in Format::ALL.iter().filter(|f| !f.is_native_cad()) {
+        for format in Format::ALL
+            .iter()
+            .filter(|f| !f.is_native_cad() && !matches!(f, Format::ThreeMf) && !matches!(f, Format::Splat | Format::Spz))
+        {
             assert!(
                 registry.can_write(*format),
                 "{} has no exporter",

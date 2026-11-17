@@ -363,34 +363,23 @@ impl<S: Scalar> Brep<S> {
         Ok(())
     }
 
-    /// Approximate the model as a mesh by tessellating each face's surface.
+    /// Mesh the model with faces clipped to their boundary loops.
     ///
-    /// Untrimmed: each face contributes its whole underlying surface patch, with
-    /// its loops ignored. That is a real limitation and is stated plainly rather
-    /// than hidden — trimming requires evaluating the loops in the surface's
-    /// parameter space and meshing the resulting 2-D region, which is the
-    /// substantial part of a kernel's tessellator.
+    /// The name is historical: this used to mesh each face's whole underlying
+    /// surface and ignore its loops. It is now [`Brep::tessellate`] with the
+    /// angular density `samples` implies, so an analytic face is a bounded,
+    /// correctly oriented patch rather than nothing, and a NURBS face is trimmed to
+    /// its loops. New code should call [`Brep::tessellate`] directly, which also
+    /// exposes the tolerances and a report of the faces that could not be meshed.
     ///
-    /// It is still useful: for a model whose faces are already bounded patches —
-    /// which is how most B-rep exporters write NURBS — the result is correct,
-    /// and for analytic faces it gives a bounding approximation suitable for
-    /// preview and for broad-phase collision.
+    /// `samples` is an angular density, not a point count: the angle tolerance is
+    /// `PI / samples` (that many segments per half circle), clamped to at least 0.01
+    /// rad, so a huge `samples` costs bounded work. The chord tolerance still
+    /// applies as well, so a large `samples` does not make the mesh coarser.
     pub fn tessellate_untrimmed(&self, samples: usize) -> Mesh<S> {
-        let mut out = Mesh::new().with_name(self.name.clone());
-        for face in &self.faces {
-            let Some(surface) = self.surfaces.get(face.surface as usize) else {
-                continue;
-            };
-            let Surface::Nurbs(patch) = surface else {
-                continue;
-            };
-            let mut piece = patch.tessellate(samples, samples);
-            if face.reversed {
-                piece.reverse_winding();
-            }
-            out.append(&piece);
-        }
-        out
+        self.tessellate(&crate::tessellate::TessellationOptions::from_samples(
+            samples,
+        ))
     }
 
     /// Counts of each element kind, for reporting.

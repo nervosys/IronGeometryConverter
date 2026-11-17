@@ -539,6 +539,7 @@ fn build_document(
             .unwrap_or(CoordinateFrame::UNITLESS_Z_UP),
     );
 
+    let mut splat_degree = None;
     match faces {
         Some(faces) if !faces.is_empty() => {
             let mut indices = Vec::new();
@@ -566,11 +567,16 @@ fn build_document(
             let count = cloud.len();
             attach_vertex_attributes(&mut cloud.attributes, vertex, count);
             cloud.validate()?;
+            splat_degree = crate::splat::splat_sh_degree(&cloud);
             let id = document.add_cloud(cloud);
             let mut node = iron_geom::Node::new(context.object_name());
             node.geometry.push(GeometryRef::PointCloud(id));
             document.scene.add(node, None)?;
         }
+    }
+
+    if let Some(degree) = splat_degree {
+        crate::splat::tag_document(&mut document, degree);
     }
 
     document.record(
@@ -813,6 +819,39 @@ mod tests {
         // than several hundred lines later where only the ragged columns show.
         assert!(said.contains("twice"), "{said}");
         assert!(said.contains('x'), "{said}");
+    }
+
+    #[test]
+    fn a_3dgs_ply_is_tagged_as_gaussian_splats() {
+        let mut text = String::from(
+            "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\n",
+        );
+        for n in [
+            "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "scale_0", "scale_1", "scale_2", "rot_0",
+            "rot_1", "rot_2", "rot_3",
+        ] {
+            text.push_str(&format!("property float {n}\n"));
+        }
+        for i in 0..9 {
+            text.push_str(&format!("property float f_rest_{i}\n"));
+        }
+        text.push_str("end_header\n");
+        text.push_str(&"0 ".repeat(3 + 11 + 9));
+        text.push('\n');
+        let doc = read(text.as_bytes()).unwrap();
+        assert_eq!(
+            doc.metadata.get("gaussian_splats").map(String::as_str),
+            Some("3dgs")
+        );
+        assert_eq!(doc.metadata.get("sh_degree").map(String::as_str), Some("1"));
+
+        let plain = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n";
+        assert!(
+            !read(plain.as_bytes())
+                .unwrap()
+                .metadata
+                .contains_key("gaussian_splats")
+        );
     }
 
     /// The guard must not refuse a file that is merely *short* in a consistent

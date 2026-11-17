@@ -446,7 +446,32 @@ intersection. Those are years of work and several existing implementations do
 them well; this engine's job is to be the layer *between* such a kernel and
 everything else.
 
-**It does not trim surfaces.** `Brep::tessellate_untrimmed` says so in its name.
+**Its surface trimming is a tessellator, not a kernel.** `Brep::tessellate` (in
+`iron-geom::tessellate`) meshes each face clipped to its boundary loops, with
+winding and per-corner normals taken from the underlying surface, and welds the
+result so faces that share an edge share its vertices. It is built for display and
+conversion, not for geometry that has to be exact:
+
+- Plane, cylinder, cone, sphere, torus and NURBS faces are trimmed in the surface's
+  `(u, v)` domain, with holes, seams, poles and cone apexes handled. Chord and
+  angle tolerances come from `TessellationOptions`; `tessellate_untrimmed(samples)`
+  is the same call with an angular density.
+- It trusts the loops it is given only as far as it can check. A NURBS surface or
+  curve that fails validation, a closed or periodic NURBS patch (whose seam it does
+  not unwrap), a loop that does not lie on its NURBS surface, a hole it cannot
+  join to its outer boundary, and a face too complex for the work allowance are
+  each skipped and listed in `TessellationReport::skipped` with the reason; a
+  skipped NURBS face is drawn untrimmed instead, and says so. A face never leaves
+  a half-drawn result behind.
+- Work is bounded: every face has a fixed allowance for ear clipping, hole bridging,
+  point location and NURBS evaluation, and the whole model has a larger one, so
+  hostile or degenerate input degrades to a coarser mesh or a skipped face rather
+  than a hang.
+- Trimming curves are polylines sampled once per edge, so a loop is as accurate as
+  that sampling; a wrapped loop is cut for its seam only at an existing sample, so
+  the cut never invents a vertex the neighbouring face lacks.
+- It does not heal: gaps, overlaps and a face whose loops disagree with its
+  surface are reported or skipped, not repaired.
 
 **It does not read binary USD.** `.usdc` is a versioned, compressed,
 internal-layout format with no published stable specification. Approximating it

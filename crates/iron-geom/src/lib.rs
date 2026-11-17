@@ -55,6 +55,7 @@ pub mod mesh;
 pub mod nurbs;
 pub mod primitives;
 pub mod scene;
+pub mod tessellate;
 pub mod topology;
 
 pub use attribute::{Attribute, AttributeData, AttributeSet, Domain};
@@ -64,4 +65,5 @@ pub use document::{Document, DocumentStatistics, ProvenanceEntry};
 pub use mesh::Mesh;
 pub use nurbs::{KnotVector, NurbsCurve, NurbsSurface};
 pub use scene::{GeometryRef, Material, Node, Scene};
+pub use tessellate::{TessellationOptions, TessellationReport};
 pub use topology::{Adjacency, Edge, TopologyReport};
