@@ -146,6 +146,7 @@ buffer view as well as its buffer.
 | primitives with their own vertex data | a child node per material | read |
 | metallic-roughness PBR, alpha mode, texture URIs | `Material` | both ways |
 | `KHR_materials_emissive_strength`, `KHR_materials_ior`, `KHR_mesh_quantization` | folded into the values | both ways |
+| `KHR_texture_transform` | material extra `<slot>_transform`, the extension's JSON | both ways |
 | `extras` on nodes and materials | node metadata, material extras | both ways |
 
 Four decisions worth knowing:

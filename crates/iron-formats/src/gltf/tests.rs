@@ -1284,6 +1284,43 @@ fn a_translucent_material_with_no_mode_is_written_blended_and_opaque_stays_opaqu
 }
 
 #[test]
+fn khr_texture_transform_is_kept_and_written_back() {
+    let transform = json!({ "offset": [0.5, 0.25], "rotation": 1.5, "scale": [2.0, 3.0] });
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "extensionsUsed": ["KHR_texture_transform"],
+        "images": [{ "uri": "wood.png" }],
+        "textures": [{ "source": 0 }],
+        "materials": [{
+            "pbrMetallicRoughness": {
+                "baseColorTexture": {
+                    "index": 0,
+                    "extensions": { "KHR_texture_transform": transform.clone() }
+                }
+            }
+        }]
+    });
+    let doc = read_json(&value).unwrap();
+    let kept = doc.materials[0].extras.get("base_color_transform").unwrap();
+    assert_eq!(serde_json::from_str::<Value>(kept).unwrap(), transform);
+    // Supported now, so not reported as an extension that was ignored.
+    assert!(!said(&doc, "KHR_texture_transform"));
+
+    let written = write_json(&doc);
+    let info = &written["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"];
+    assert_eq!(info["extensions"]["KHR_texture_transform"], transform);
+    assert!(
+        written["extensionsUsed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "KHR_texture_transform")
+    );
+    // Interpreted, so not repeated as a free-form extra.
+    assert!(written["materials"][0]["extras"]["base_color_transform"].is_null());
+}
+
+#[test]
 fn a_real_asset_with_embedded_textures_exposes_them() {
     // The igv repository's reference data; skipped where it is not checked out.
     let Ok(dir) = std::env::var("IGV_F3D_DATA") else {

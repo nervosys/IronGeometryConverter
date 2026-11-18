@@ -115,6 +115,7 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "KHR_materials_ior",
     "KHR_materials_unlit",
     "KHR_mesh_quantization",
+    "KHR_texture_transform",
 ];
 
 const TARGET_ARRAY_BUFFER: u32 = 34962;
@@ -1166,6 +1167,15 @@ fn read_material(
                 .extras
                 .insert(format!("{slot}_texcoord"), set.to_string());
         }
+        // KHR_texture_transform's offset, rotation, scale and texCoord, kept as
+        // the extension's own JSON so a viewer can apply it and the writer can
+        // put it back unchanged.
+        let transform = &info["extensions"]["KHR_texture_transform"];
+        if transform.is_object() {
+            material
+                .extras
+                .insert(format!("{slot}_transform"), transform.to_string());
+        }
     }
     if let Some(scale) = entry["normalTexture"]["scale"]
         .as_f64()
@@ -2124,6 +2134,7 @@ fn is_interpreted_extra(key: &str) -> bool {
         key,
         "alpha_mode" | "alpha_cutoff" | "normal_scale" | "occlusion_strength" | "unlit"
     ) || key.ends_with("_texcoord")
+        || key.ends_with("_transform")
 }
 
 fn material_json(
@@ -2131,6 +2142,7 @@ fn material_json(
     table: &mut TextureTable,
     used: &mut BTreeSet<&'static str>,
 ) -> Value {
+    let mut transformed = false;
     let mut texture = |slot: &str| -> Option<Value> {
         let uri = material.textures.get(slot)?;
         // Pixels held by the source file are not in the document.
@@ -2144,6 +2156,15 @@ fn material_json(
             .and_then(|s| s.parse::<u64>().ok())
         {
             info["texCoord"] = json!(set);
+        }
+        if let Some(transform) = material
+            .extras
+            .get(&format!("{slot}_transform"))
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(Value::is_object)
+        {
+            info["extensions"] = json!({ "KHR_texture_transform": transform });
+            transformed = true;
         }
         Some(info)
     };
@@ -2192,6 +2213,9 @@ fn material_json(
 
     // Core glTF caps each emissive component at 1. Brighter is written as a
     // factor and a strength, which multiply back to the engine's value.
+    if transformed {
+        used.insert("KHR_texture_transform");
+    }
     let peak = material.emissive.iter().copied().fold(0.0f32, f32::max);
     let mut extensions = Map::new();
     if peak > 1.0 {
