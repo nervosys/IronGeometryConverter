@@ -30,7 +30,7 @@ dependents is not ported. That is why IronWebCharCoding exists.
 |---|---|---|---|
 | 1 | `iron-codec`: inflate and deflate (+ zlib, gzip), ZIP reader and writer, XML parser | flate2, miniz_oxide, zip, roxmltree | done: 3MF and SPZ use them; the crates stay in the tree only through cadmpeg |
 | 2 | Readers for VTK (legacy, XML), COLLADA, 3DS, FBX | (new formats) | done (VTK, COLLADA, 3DS, FBX); LZMA- and LZ4-compressed VTK XML read through `iron-codec::lzma` and `iron-codec::lz4` |
-| 3 | `iron-cad`: IGES and SAT readers onto the engine's own B-rep and tessellator | cadmpeg-codec-iges, cadmpeg-codec-sat, cadmpeg-tessellate | planned |
+| 3 | `iron-cad`: IGES and SAT readers onto the engine's own B-rep and tessellator | cadmpeg-codec-iges, cadmpeg-codec-sat, cadmpeg-tessellate | IGES ported (`iron_cad::iges`, compared against cadmpeg in `iron-formats/tests/iges_port.rs`); SAT planned |
 | 4 | `iron-cad`: the proprietary decoders (SolidWorks, Fusion 360, Inventor, CATIA V5, NX, Creo, Creo View, FreeCAD, Rhino, binary USD) | the remaining cadmpeg codecs | planned |
 | 5 | Remove cadmpeg | cadmpeg-* | planned |
 
