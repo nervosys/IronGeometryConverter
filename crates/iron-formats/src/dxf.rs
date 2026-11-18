@@ -19,8 +19,9 @@
 use crate::format::Format;
 use crate::registry::{ExportContext, Exporter, ImportContext, Importer};
 use iron_core::{CoordinateFrame, IronError, LengthUnit, Location, Result, Vec3};
-use iron_geom::{Document, GeometryRef, Mesh, Node, PointCloud};
-use std::collections::BTreeMap;
+use iron_geom::attribute::{AttributeData, Domain, names};
+use iron_geom::{Document, GeometryRef, Material, Mesh, Node, PointCloud};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 /// One group-code / value pair.
@@ -172,6 +173,10 @@ struct Polyface {
     vertices: Vec<Vec3<f64>>,
     /// 1-based vertex numbers, already made positive.
     faces: Vec<Vec<i64>>,
+    /// Each face's colour, parallel to `faces`.
+    colours: Vec<Option<[u8; 3]>>,
+    /// The `POLYLINE`'s own colour, for face records that state none.
+    colour: Option<[u8; 3]>,
 }
 
 impl Polyface {
@@ -180,9 +185,10 @@ impl Polyface {
         positions: &mut Vec<Vec3<f64>>,
         indices: &mut Vec<u32>,
         sizes: &mut Vec<u32>,
+        face_colours: &mut Vec<Option<[u8; 3]>>,
     ) -> Result<()> {
         let base = positions.len();
-        for face in &self.faces {
+        for (face, colour) in self.faces.iter().zip(&self.colours) {
             if face.len() < 3 {
                 continue;
             }
@@ -203,9 +209,162 @@ impl Polyface {
                 indices.push((base + n - 1) as u32);
             }
             sizes.push(face.len() as u32);
+            face_colours.push(*colour);
         }
         positions.extend(self.vertices);
         Ok(())
+    }
+}
+
+/// The colour an entity is drawn in, as 8-bit sRGB.
+///
+/// A true colour (group 420) wins; otherwise the AutoCAD Color Index (group
+/// 62), where 256 or no index at all means "by layer". `BYBLOCK` (0), and a
+/// layer the drawing gives no colour, are `None`: the drawing does not say,
+/// and inventing white would be a guess.
+fn entity_colour(entity: &EntityPairs, layers: &HashMap<String, [u8; 3]>) -> Option<[u8; 3]> {
+    if let Some(rgb) = entity.get(420).and_then(true_colour) {
+        return Some(rgb);
+    }
+    match entity.get(62).map_or(256, |p| p.number() as i64) {
+        256 => {
+            let layer = entity.get(8).map_or("0", |p| p.value.trim());
+            layers.get(layer).copied()
+        }
+        index => aci_rgb(index),
+    }
+}
+
+/// A group-420 true colour: `0xRRGGBB` written as a decimal integer.
+fn true_colour(pair: &Pair) -> Option<[u8; 3]> {
+    let v = pair.value.trim().parse::<i64>().ok()? & 0xff_ffff;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+/// Each layer's colour from the `LAYER` table. A negative index marks a
+/// layer that is switched off; its colour is still the absolute value.
+fn layer_colours(pairs: &[Pair]) -> HashMap<String, [u8; 3]> {
+    let mut out = HashMap::new();
+    let mut i = 0;
+    while i < pairs.len() {
+        if !(pairs[i].code == 0 && pairs[i].value.trim().eq_ignore_ascii_case("LAYER")) {
+            i += 1;
+            continue;
+        }
+        let (mut name, mut index, mut truecolour) = (None, None, None);
+        i += 1;
+        while i < pairs.len() && pairs[i].code != 0 {
+            match pairs[i].code {
+                2 => name = Some(pairs[i].value.trim().to_string()),
+                62 => index = Some((pairs[i].number() as i64).abs()),
+                420 => truecolour = true_colour(&pairs[i]),
+                _ => {}
+            }
+            i += 1;
+        }
+        if let Some(name) = name
+            && let Some(rgb) = truecolour.or_else(|| index.and_then(aci_rgb))
+        {
+            out.insert(name, rgb);
+        }
+    }
+    out
+}
+
+/// The AutoCAD Color Index as 8-bit sRGB, in the standard palette.
+///
+/// 1 to 9 are named colours; 10 to 249 are 24 hues 15 degrees apart, each at
+/// five values (1, 0.8, 0.6, 0.5, 0.3), alternately at full and half
+/// saturation, with the channels rounded down; 250 to 255 are greys.
+fn aci_rgb(index: i64) -> Option<[u8; 3]> {
+    const NAMED: [[u8; 3]; 9] = [
+        [255, 0, 0],
+        [255, 255, 0],
+        [0, 255, 0],
+        [0, 255, 255],
+        [0, 0, 255],
+        [255, 0, 255],
+        [255, 255, 255],
+        [128, 128, 128],
+        [192, 192, 192],
+    ];
+    const GREYS: [u8; 6] = [0x33, 0x50, 0x69, 0x82, 0xbe, 0xff];
+    const VALUES: [f64; 5] = [1.0, 0.8, 0.6, 0.5, 0.3];
+    match index {
+        1..=9 => Some(NAMED[index as usize - 1]),
+        10..=249 => {
+            let k = (index - 10) % 10;
+            let hue = ((index - 10) / 10) as f64 * 15.0;
+            let value = VALUES[(k / 2) as usize];
+            let saturation = if k % 2 == 0 { 1.0 } else { 0.5 };
+            // HSV to RGB.
+            let chroma = value * saturation;
+            let h = hue / 60.0;
+            let x = chroma * (1.0 - (h % 2.0 - 1.0).abs());
+            let (r, g, b) = match h as u32 {
+                0 => (chroma, x, 0.0),
+                1 => (x, chroma, 0.0),
+                2 => (0.0, chroma, x),
+                3 => (0.0, x, chroma),
+                4 => (x, 0.0, chroma),
+                _ => (chroma, 0.0, x),
+            };
+            let m = value - chroma;
+            // The epsilon keeps 0.6 x 255 = 152.99999... at 153.
+            let byte = |c: f64| ((c + m) * 255.0 + 1e-9).floor() as u8;
+            Some([byte(r), byte(g), byte(b)])
+        }
+        250..=255 => {
+            let g = GREYS[(index - 250) as usize];
+            Some([g, g, g])
+        }
+        _ => None,
+    }
+}
+
+/// Materials for the faces' colours, one per distinct colour.
+///
+/// When every face has the same colour, that material is returned for the
+/// node to carry. Otherwise the faces carry it in the per-face `material`
+/// attribute (an index into the document's materials; -1 for an uncoloured
+/// face, which then takes the node's material, of which there is none).
+fn colour_materials(
+    document: &mut Document<f64>,
+    mesh: &mut Mesh<f64>,
+    face_colours: &[Option<[u8; 3]>],
+) -> Option<iron_core::EntityId> {
+    if face_colours.len() != mesh.num_faces() || face_colours.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut made: BTreeMap<[u8; 3], i64> = BTreeMap::new();
+    let indices: Vec<i64> = face_colours
+        .iter()
+        .map(|colour| match colour {
+            None => -1,
+            Some(rgb) => *made.entry(*rgb).or_insert_with(|| {
+                let [r, g, b] = *rgb;
+                let mut material = Material::named(format!("dxf-{r:02x}{g:02x}{b:02x}"));
+                let linear = |c: u8| srgb_to_linear(f32::from(c) / 255.0);
+                material.base_color = [linear(r), linear(g), linear(b), 1.0];
+                document.add_material(material);
+                document.materials.len() as i64 - 1
+            }),
+        })
+        .collect();
+    if made.len() == 1 && indices.iter().all(|i| *i >= 0) {
+        return document.materials.last().map(|m| m.id);
+    }
+    mesh.attributes
+        .set(names::MATERIAL, Domain::Face, AttributeData::Int(indices));
+    None
+}
+
+/// sRGB-encoded colour component to linear, as `Material` stores colour.
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -248,6 +407,9 @@ impl Importer for DxfImporter {
         let mut sizes: Vec<u32> = Vec::new();
         let mut loose_points: Vec<Vec3<f64>> = Vec::new();
         let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
+        // Each face's colour, parallel to `sizes`.
+        let mut face_colours: Vec<Option<[u8; 3]>> = Vec::new();
+        let layers = layer_colours(&pairs);
 
         let found = entities(&pairs);
         let mut polyface: Option<Polyface> = None;
@@ -257,11 +419,14 @@ impl Importer for DxfImporter {
             if entity.kind != "VERTEX"
                 && let Some(done) = polyface.take()
             {
-                done.append_to(&mut positions, &mut indices, &mut sizes)?;
+                done.append_to(&mut positions, &mut indices, &mut sizes, &mut face_colours)?;
             }
             match entity.kind.as_str() {
                 "POLYLINE" if entity.number(70, 0.0) as i64 & 64 != 0 => {
-                    polyface = Some(Polyface::default());
+                    polyface = Some(Polyface {
+                        colour: entity_colour(entity, &layers),
+                        ..Polyface::default()
+                    });
                 }
                 "VERTEX" if polyface.is_some() => {
                     let flags = entity.number(70, 0.0) as i64;
@@ -275,6 +440,14 @@ impl Importer for DxfImporter {
                             .map(i64::abs)
                             .collect();
                         build.faces.push(face);
+                        // A face record may state its own colour; one that
+                        // does not is drawn in the polyline's.
+                        let own = entity.get(62).is_some() || entity.get(420).is_some();
+                        build.colours.push(if own {
+                            entity_colour(entity, &layers)
+                        } else {
+                            build.colour
+                        });
                     } else {
                         build.vertices.push(entity.point(10));
                     }
@@ -299,6 +472,7 @@ impl Importer for DxfImporter {
                         indices.push((positions.len() - 1) as u32);
                     }
                     sizes.push(used as u32);
+                    face_colours.push(entity_colour(entity, &layers));
                 }
                 "LINE" => {
                     loose_points.push(entity.point(10));
@@ -335,7 +509,7 @@ impl Importer for DxfImporter {
         }
 
         if let Some(done) = polyface.take() {
-            done.append_to(&mut positions, &mut indices, &mut sizes)?;
+            done.append_to(&mut positions, &mut indices, &mut sizes, &mut face_colours)?;
         }
 
         if !sizes.is_empty() {
@@ -345,8 +519,14 @@ impl Importer for DxfImporter {
                 Mesh::from_polygons(positions, indices, &sizes)
             };
             mesh.name = context.object_name();
+            let material = colour_materials(&mut document, &mut mesh, &face_colours);
             mesh.validate()?;
             document.add_mesh_node(mesh, None)?;
+            if let Some(material) = material
+                && let Some(node) = document.scene.nodes.last_mut()
+            {
+                node.material = Some(material);
+            }
         }
 
         if !loose_points.is_empty() {
@@ -698,6 +878,114 @@ mod tests {
         assert!(doc.clouds.is_empty(), "face records leaked out as points");
         assert_eq!(doc.meshes[0].num_faces(), 2);
         assert!((doc.meshes[0].surface_area() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_aci_palette_matches_autocad() {
+        let hex = |i| aci_rgb(i).map(|[r, g, b]| format!("{r:02x}{g:02x}{b:02x}"));
+        for (index, want) in [
+            (1, "ff0000"),
+            (7, "ffffff"),
+            (8, "808080"),
+            (10, "ff0000"),
+            (11, "ff7f7f"),
+            (12, "cc0000"),
+            (15, "994c4c"),
+            (19, "4c2626"),
+            (21, "ff9f7f"),
+            (30, "ff7f00"),
+            (140, "00bfff"),
+            (250, "333333"),
+            (255, "ffffff"),
+        ] {
+            assert_eq!(hex(index).as_deref(), Some(want), "ACI {index}");
+        }
+        assert_eq!(aci_rgb(0), None);
+        assert_eq!(aci_rgb(256), None);
+    }
+
+    #[test]
+    fn entity_and_layer_colours_become_per_face_materials() {
+        // Layer `red` is ACI 1; `off` is switched off (negative) but keeps
+        // ACI 5. A face on `red` with no colour of its own is drawn red; one
+        // with a true colour is drawn in that; one on an uncoloured layer
+        // has no material.
+        let tri = |layer: &str, extra: &str| {
+            format!(
+                "0\n3DFACE\n8\n{layer}\n{extra}10\n0\n20\n0\n30\n0\n11\n1\n21\n0\n31\n0\n12\n0\n22\n1\n32\n0\n"
+            )
+        };
+        let text = format!(
+            "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n\
+             0\nLAYER\n2\nred\n62\n1\n0\nLAYER\n2\noff\n62\n-5\n0\nENDTAB\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n{}{}{}{}{}0\nENDSEC\n0\nEOF\n",
+            tri("red", ""),
+            tri("red", "420\n32768\n"),
+            tri("plain", ""),
+            tri("off", "62\n256\n"),
+            tri("red", "62\n1\n"),
+        );
+        let doc = read(&text).unwrap();
+        let labels: Vec<&str> = doc.materials.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(labels, ["dxf-ff0000", "dxf-008000", "dxf-0000ff"]);
+        let AttributeData::Int(per_face) =
+            &doc.meshes[0].attributes.get(names::MATERIAL).unwrap().data
+        else {
+            panic!("material is not an Int attribute");
+        };
+        assert_eq!(per_face, &[0, 1, -1, 2, 0]);
+        // Linear, not the sRGB bytes: 0x80 is 0.2158605 linear.
+        assert!((doc.materials[1].base_color[1] - 0.2158605).abs() < 1e-5);
+        assert_eq!(doc.scene.nodes[0].material, None);
+    }
+
+    #[test]
+    fn one_colour_throughout_goes_on_the_node() {
+        let text = format!(
+            "0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+            face(&[(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])
+                .replace("8\n0\n", "8\n0\n62\n3\n")
+        );
+        let doc = read(&text).unwrap();
+        assert_eq!(doc.materials.len(), 1);
+        assert_eq!(doc.scene.nodes[0].material, Some(doc.materials[0].id));
+        assert!(doc.meshes[0].attributes.get(names::MATERIAL).is_none());
+    }
+
+    #[test]
+    fn a_drawing_with_no_colours_gets_no_materials() {
+        let text = format!(
+            "0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n",
+            face(&[(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])
+        );
+        let doc = read(&text).unwrap();
+        assert!(doc.materials.is_empty());
+        assert!(doc.meshes[0].attributes.get(names::MATERIAL).is_none());
+    }
+
+    #[test]
+    fn polyface_records_take_the_polyline_colour_unless_they_state_one() {
+        let vertex =
+            |x: f64, y: f64| format!("0\nVERTEX\n8\n0\n10\n{x}\n20\n{y}\n30\n0\n70\n192\n");
+        let text = format!(
+            "0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n8\n0\n62\n1\n66\n1\n70\n64\n{}{}{}{}\
+             0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n128\n71\n1\n72\n2\n73\n3\n\
+             0\nVERTEX\n8\n0\n62\n5\n10\n0\n20\n0\n30\n0\n70\n128\n71\n1\n72\n3\n73\n4\n\
+             0\nSEQEND\n0\nENDSEC\n0\nEOF\n",
+            vertex(0.0, 0.0),
+            vertex(1.0, 0.0),
+            vertex(1.0, 1.0),
+            vertex(0.0, 1.0),
+        );
+        let doc = read(&text).unwrap();
+        let labels: Vec<&str> = doc.materials.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(labels, ["dxf-ff0000", "dxf-0000ff"]);
+        let AttributeData::Int(per_face) =
+            &doc.meshes[0].attributes.get(names::MATERIAL).unwrap().data
+        else {
+            panic!("material is not an Int attribute");
+        };
+        assert_eq!(per_face, &[0, 1]);
     }
 
     /// A UTF-8 byte-order mark made the first group code unparseable.
