@@ -431,6 +431,16 @@ fn parse_mtl(text: &str) -> BTreeMap<String, Material> {
                     m.textures.insert("base_color".into(), path.to_string());
                 }
             }
+            "illum" => {
+                // Illumination model 0 is "colour on, ambient off": the
+                // diffuse colour drawn flat, with no lighting. That is what
+                // glTF's unlit extension means, so it is recorded the same way.
+                if let Some(m) = current.as_mut()
+                    && words.get(1).is_some_and(|w| w.parse::<i32>() == Ok(0))
+                {
+                    m.extras.insert("unlit".into(), "true".into());
+                }
+            }
             "map_Bump" | "bump" | "norm" => {
                 if let Some(m) = current.as_mut()
                     && let Some(path) = words.last()
@@ -563,6 +573,9 @@ fn write_mtl(document: &Document<f64>) -> String {
         // through this engine is stable even though neither direction is exact.
         let shininess = ((1.0 - m.roughness).powi(2) * 1000.0).clamp(0.0, 1000.0);
         let _ = writeln!(out, "Ns {shininess}");
+        if m.extras.get("unlit").is_some_and(|v| v == "true") {
+            let _ = writeln!(out, "illum 0");
+        }
         if let Some(path) = m.textures.get("base_color") {
             let _ = writeln!(out, "map_Kd {path}");
         }
@@ -746,6 +759,27 @@ mod tests {
         let by_d = parse_mtl("newmtl a\nd 0.2\n");
         let by_tr = parse_mtl("newmtl a\nTr 0.8\n");
         assert!((by_d["a"].base_color[3] - by_tr["a"].base_color[3]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn illum_0_is_unlit_both_ways() {
+        let parsed = parse_mtl("newmtl flat\nKd 1 0 0\nillum 0\nnewmtl lit\nillum 2\n");
+        assert_eq!(
+            parsed["flat"].extras.get("unlit").map(String::as_str),
+            Some("true")
+        );
+        assert!(!parsed["lit"].extras.contains_key("unlit"));
+
+        let mut doc = Document::new(iron_core::CoordinateFrame::CAD_MM);
+        doc.materials = parsed.into_values().collect();
+        let written = write_mtl(&doc);
+        assert_eq!(written.matches("illum 0").count(), 1, "{written}");
+        let back = parse_mtl(&written);
+        assert_eq!(
+            back["flat"].extras.get("unlit").map(String::as_str),
+            Some("true")
+        );
+        assert!(!back["lit"].extras.contains_key("unlit"));
     }
 
     #[test]
