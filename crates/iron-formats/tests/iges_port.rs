@@ -1,16 +1,17 @@
-//! `iron_cad::iges::read` against cadmpeg's IGES decoder (the path
-//! `iron-formats` reads IGES through today) on the F3D reference files and on
-//! cadmpeg's own example cube. docs/PORTING.md's rule is that cadmpeg stays
-//! until the port reads the reference files at least as well, so this test
-//! reports triangles, area, bounds and materials for both and asserts the
-//! port covers what cadmpeg covers.
+//! `iron_cad::iges::read` (the registry's IGES reader) against cadmpeg's IGES
+//! decoder on the F3D reference files and on cadmpeg's own example cube. The
+//! port replaced cadmpeg for IGES once it read the reference files at least as
+//! well; this test reports triangles, area, bounds and materials for both and
+//! asserts the port still covers what cadmpeg covers. It goes when cadmpeg does.
 //!
 //! The data lives in the igv repository's F3D reference set (`IGV_F3D_DATA`);
 //! the file tests skip, loudly, when it is absent.
 
+#![cfg(feature = "native-cad")]
+
 use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::codec::write::target::TargetRequest;
-use iron_formats::{ImportContext, Registry};
+use iron_formats::{ImportContext, Importer};
 use iron_geom::{Document, TessellationOptions};
 use std::path::PathBuf;
 
@@ -88,7 +89,9 @@ fn through_cadmpeg(name: &str, data: &[u8]) -> iron_core::Result<Document<f64>> 
         file_name: Some(name.into()),
         ..Default::default()
     };
-    Registry::with_builtins().read(data, &context).map(|r| r.0)
+    // Straight to the cadmpeg-backed importer: the registry now reads IGES
+    // through the port itself.
+    iron_formats::cad::CadImporter::new(iron_formats::Format::Iges).read(data, &context)
 }
 
 fn row(file: &str, who: &str, m: &Measure) {

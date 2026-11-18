@@ -377,9 +377,38 @@ knows the model's bounds, unit, tile count and each tile's position in space
 before fetching any payload. See [ARCHITECTURE.md](ARCHITECTURE.md) for why
 tiles are self-contained and what that costs.
 
+### IGES
+
+Read by `iron-cad`, the engine's own port of cadmpeg 0.6.12's IGES decoder
+(Apache-2.0, see `docs/PORTING.md`), always built in. The exact B-rep goes into
+`iron-geom` and is tessellated on read: one mesh per body, in millimetres
+(`CAD_MM`) from the Global section's unit flag and model scale.
+
+- Curves: lines, arcs, ellipses, copious data, splines (112, 126), composite
+  curves, and 124 transforms chained through their own matrix pointers. Reals
+  keep the precision of the digits written, so rotation matrices printed to a
+  few digits are still accepted as rotations.
+- Surfaces: planes, ruled, revolved and swept (kept analytic when they are
+  really a plane, cylinder, cone, sphere or torus; otherwise exact NURBS),
+  NURBS (128) and the analytic 190–198.
+- Faces and solids: trimmed (144, holes included) and bounded (143) surfaces,
+  141/142 boundaries, 186 manifold solids with 502–514 topology; subfigures
+  (308/408) and groups (402) are expanded.
+- Orientation: trimmed faces take their side from their own loops, are made to
+  agree across shared edges, and a closed shell with negative volume is turned
+  inside out.
+- Colour: 314 colour definitions and directory colours, as linear materials;
+  an open body's materials are two-sided.
+- Not read, and listed with counts in an `import_iges_skipped` provenance
+  record: 104 hyperbolas and parabolas, 130 offset curves, 140 offsets of
+  non-analytic surfaces, 412/414 CSG, views and annotation. Binary and
+  compressed IGES are refused, as is a file with no Terminate section.
+
+Metadata records `cad_format` = `iges` and the IGES version. Read only.
+
 ### Native CAD formats
 
-IGES, ACIS, Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
+ACIS, Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
 Fusion 360, FreeCAD, Creo View and binary USD are read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
 `native-cad` feature of `iron-formats`. Most of these formats are proprietary
@@ -413,7 +442,7 @@ read as that format, with a provenance record saying so. IGES, Rhino, ACIS
 binary and USD crate files are recognised from their first bytes alone.
 
 **Support varies by format**, because the decoders are at different stages.
-At 0.6.12, cadmpeg rates IGES L9 and STEP L8; Fusion 360 and FreeCAD L5;
+At 0.6.12, cadmpeg rates Fusion 360 and FreeCAD L5;
 CATIA, Inventor, SolidWorks, Creo View and ACIS L3; Rhino and USD L2; NX and
 Creo L1. A file that opens but yields nothing meshable is refused with an error
 naming the format and level reached, rather than returned empty. STEP itself

@@ -121,7 +121,6 @@ pub fn format_for_codec(id: &str) -> Option<Format> {
 
 /// Every format this module reads.
 pub const FORMATS: &[Format] = &[
-    Format::Iges,
     Format::Sat,
     Format::FreeCad,
     Format::Rhino,
@@ -804,8 +803,19 @@ mod tests {
 
     fn assert_is_the_cube(document: &Document<f64>) {
         assert_eq!(document.frame, CoordinateFrame::CAD_MM);
-        assert_eq!(document.meshes.len(), 1, "one body, one mesh");
-        let mesh = &document.meshes[0];
+        // cadmpeg's path gives a mesh; the engine's own IGES reader keeps the
+        // exact B-rep, as the STEP reader does, and is tessellated here.
+        let tessellated;
+        let mesh = if document.breps.is_empty() {
+            assert_eq!(document.meshes.len(), 1, "one body, one mesh");
+            &document.meshes[0]
+        } else {
+            assert!(document.meshes.is_empty());
+            assert_eq!(document.breps.len(), 1, "one body, one B-rep");
+            tessellated =
+                document.breps[0].tessellate(&iron_geom::TessellationOptions::default());
+            &tessellated
+        };
         // `volume` refuses an open mesh, so this also proves the faces were
         // welded into one closed surface rather than six loose patches.
         let volume = mesh.volume().expect("the cube is closed");

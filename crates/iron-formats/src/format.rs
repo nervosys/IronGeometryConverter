@@ -335,8 +335,7 @@ impl Format {
     pub fn is_native_cad(self) -> bool {
         matches!(
             self,
-            Self::Iges
-                | Self::Sat
+            Self::Sat
                 | Self::FreeCad
                 | Self::Rhino
                 | Self::SolidWorks
@@ -356,6 +355,7 @@ impl Format {
         matches!(
             self,
             Self::ThreeMf
+                | Self::Iges
                 | Self::Splat
                 | Self::Spz
                 | Self::VtkLegacy

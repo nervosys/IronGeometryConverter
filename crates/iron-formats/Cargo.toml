@@ -22,6 +22,8 @@ cadmpeg-registry = { workspace = true, optional = true }
 cadmpeg-tessellate = { workspace = true, optional = true }
 # Our own inflate, ZIP and XML (docs/PORTING.md).
 iron-codec.workspace = true
+# Our own ports of the CAD decoders (Apache-2.0; docs/PORTING.md): IGES.
+iron-cad.workspace = true
 
 [features]
 # On by default: reading the native formats of the CAD systems this engine sits
@@ -37,5 +39,3 @@ spz = []
 [dev-dependencies]
 # The example cube the native-CAD tests encode into real IGES and Rhino files.
 cadmpeg-ir = { workspace = true, features = ["examples"] }
-# The IGES port, compared with cadmpeg on the reference files (tests/iges_port.rs).
-iron-cad.workspace = true
