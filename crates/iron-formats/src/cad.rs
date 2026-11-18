@@ -268,10 +268,30 @@ fn decode(format: Format, bytes: &[u8], context: &ImportContext) -> Result<Docum
 
     if document.meshes.is_empty() {
         let depth = format!("{:?}", result.report().depth()).to_ascii_lowercase();
+        // A decoder that reported an error has found something wrong with the
+        // file itself; one that reported none simply did not get far enough.
+        use cadmpeg_ir::report::Severity;
+        let problem = result
+            .report()
+            .losses
+            .iter()
+            .find(|l| matches!(l.severity, Severity::Error | Severity::Blocking));
+        let verdict = match problem {
+            _ if id == "iges" && !has_iges_terminate(bytes) => {
+                "The file has no Terminate section, so it is truncated".to_string()
+            }
+            Some(loss) => format!(
+                "The decoder reported a problem with the file, so it may be damaged or \
+                 truncated: {}",
+                loss.message
+            ),
+            None => "The file is not necessarily damaged: decoding of this format is still \
+                     partial"
+                .to_string(),
+        };
         return Err(refuse(format!(
             "cadmpeg opened this {id} file (decoded to {depth} depth; support level {}) but it \
-             yielded no geometry this build can mesh{}. The file is not necessarily damaged: \
-             decoding of this format is still partial",
+             yielded no geometry this build can mesh{}. {verdict}",
             level.map_or_else(|| "unknown".to_string(), |l| format!("L{l}")),
             if result.report().geometry_transferred() {
                 ""
@@ -281,6 +301,14 @@ fn decode(format: Format, bytes: &[u8], context: &ImportContext) -> Result<Docum
         )));
     }
     Ok(document)
+}
+
+/// Whether an IGES file has its Terminate record: a line with `T` in column 73,
+/// which every complete IGES file ends with.
+fn has_iges_terminate(bytes: &[u8]) -> bool {
+    bytes
+        .split(|b| *b == b'\n')
+        .any(|line| line.get(72) == Some(&b'T'))
 }
 
 /// The engine document for a decoded model.
@@ -924,6 +952,25 @@ mod tests {
         for cut in [bytes.len() / 3, bytes.len() / 2, bytes.len() - 7] {
             let _ = CadImporter::new(Format::Iges).read(&bytes[..cut], &ImportContext::default());
         }
+    }
+
+    #[test]
+    fn an_iges_file_cut_off_after_its_global_section_is_called_truncated() {
+        // Start and Global sections only, as F3D's invalid_third_line.igs: the
+        // decoder accepts it and finds nothing, and the reason is the file.
+        let bytes = cube_as("iges");
+        let text = String::from_utf8(bytes).unwrap();
+        let head: String = text
+            .lines()
+            .filter(|l| matches!(l.as_bytes().get(72), Some(b'S' | b'G')))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let error = CadImporter::new(Format::Iges)
+            .read(head.as_bytes(), &ImportContext::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("truncated"), "{error}");
+        assert!(has_iges_terminate(text.as_bytes()));
     }
 
     #[test]
