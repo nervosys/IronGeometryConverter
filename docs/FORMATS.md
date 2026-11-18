@@ -24,6 +24,8 @@ traps are.
 | 3MF (`.3mf`) | yes | — | declared | yes | meshes, component assemblies, build transforms, base materials and colour groups |
 | Gaussian splat (`.splat`) | yes | — | — | — | 3DGS splats as a point cloud |
 | SPZ (`.spz`) | yes | — | — | — | 3DGS splats as a point cloud, with SH |
+| COLLADA (`.dae`) | yes | — | declared | yes | meshes, instancing, node transforms, `profile_COMMON` materials and textures |
+| 3DS (`.3ds`) | yes | — | — | yes | meshes, smoothing groups, materials and textures, keyframer hierarchy |
 | IGES | yes | — | mm | yes | exact solids, meshed on read |
 | ACIS (`.sat` `.sab` `.smt` `.smb`) | yes | — | mm | yes | exact solids, meshed on read |
 | Rhino (`.3dm`) | yes | — | mm | yes | exact solids, meshed on read |
@@ -267,6 +269,38 @@ Both are carried as a point cloud with exactly the attributes of a 3DGS PLY
 is no signature and the extension decides. SPZ is Niantic's gzip-compressed
 format (versions 2 and 3 checked against a reference reader, version 1 not against a real file), detected by its magic; it needs the default-on `spz`
 feature. Both are read only.
+
+### COLLADA
+
+XML, 1.4.1 and 1.5. Triangles, polylists, polygons, fans and strips are all
+triangulated, with per-corner normals, the lowest texture-coordinate set and
+colours. A mesh whose primitives use different materials keeps one mesh with
+the per-face `material` attribute. The node hierarchy composes `<matrix>`,
+`<translate>`, `<rotate>`, `<scale>` and `<lookat>` in file order; `instance_node`
+and repeated `instance_geometry` share one mesh; `instance_controller` gives the
+unskinned bind-pose geometry. `profile_COMMON` phong, blinn, lambert and
+constant effects become materials: diffuse colour or texture, emission,
+transparency in all four `opaque` modes, shininess as a roughness estimate,
+`double_sided`; constant shading is tagged `unlit`. The asset's `meter` and
+`up_axis` set the document's unit and frame. Animations, cameras, lights, skin
+weights, morph targets, lines and polygon holes are noted in the provenance, not
+read. Shear in a node transform is lost, as for 3MF. Read only.
+
+### 3DS
+
+The 3D Studio chunk format, every chunk length checked against its parent.
+Meshes keep their per-face materials and per-vertex texture coordinates;
+smoothing groups split vertices by group and give area-weighted normals.
+`MASTER_SCALE` scales positions; the format declares no unit. Vertices are
+stored in world space, as the file has them, so nodes carry identity
+transforms; the keyframer's hierarchy arranges the nodes, and each object's mesh
+matrix, pivot and first position key are kept in node metadata. Instances in
+the keyframer are empty marker nodes, not shared meshes. Materials carry
+diffuse (as the base colour), ambient and specular, transparency, shininess,
+self-illumination, two-sidedness and diffuse, bump and self-illumination map
+names. 3DS writes each colour twice, gamma-encoded and linear; the linear one is
+used, and a gamma-encoded one alone is converted. Lights, cameras and
+animation beyond the first position key are noted in the provenance. Read only.
 
 ### DXF
 
