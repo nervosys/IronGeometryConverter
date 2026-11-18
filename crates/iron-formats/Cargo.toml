@@ -37,3 +37,5 @@ spz = []
 [dev-dependencies]
 # The example cube the native-CAD tests encode into real IGES and Rhino files.
 cadmpeg-ir = { workspace = true, features = ["examples"] }
+# The IGES port, compared with cadmpeg on the reference files (tests/iges_port.rs).
+iron-cad.workspace = true
