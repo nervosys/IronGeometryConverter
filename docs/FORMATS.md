@@ -17,7 +17,7 @@ traps are.
 | GLB | yes | yes | metres | yes | scene graph, instancing, PBR |
 | USDA | yes | yes | declared | yes | stage units, up-axis, mesh prims |
 | STEP | yes | faceted | declared | yes | exact surfaces, B-rep topology, assembly placements |
-| DXF | yes | yes | `$INSUNITS` | — | 3-D faces, polylines |
+| DXF | yes | yes | `$INSUNITS` | — | 3-D faces, polylines, face colours |
 | XYZ | yes | yes | — | — | points, inferred columns |
 | PCD (ASCII) | yes | yes | — | — | points with declared fields |
 | IGX | yes | yes | yes | yes | everything, tiled |
@@ -26,6 +26,7 @@ traps are.
 | SPZ (`.spz`) | yes | — | — | — | 3DGS splats as a point cloud, with SH |
 | COLLADA (`.dae`) | yes | — | declared | yes | meshes, instancing, node transforms, `profile_COMMON` materials and textures |
 | 3DS (`.3ds`) | yes | — | — | yes | meshes, smoothing groups, materials and textures, keyframer hierarchy |
+| VTK (`.vtk` `.vtp` `.vtu`) | yes | — | — | — | surfaces and volume-cell boundaries, point and cell data |
 | FBX (`.fbx`, 7.x binary and ASCII) | yes | — | declared | yes | bind-pose meshes, the Model hierarchy, materials and textures |
 | IGES | yes | — | mm | yes | exact solids, meshed on read |
 | ACIS (`.sat` `.sab` `.smt` `.smb`) | yes | — | mm | yes | exact solids, meshed on read |
@@ -334,6 +335,29 @@ without saying so would make a converted drawing look complete when it is not.
 
 A triangular `3DFACE` repeats its third corner as the fourth; treating that
 literally would put a zero-area corner on every triangle in the file.
+
+Face colours are read: an entity's true colour (group 420), else its AutoCAD
+Color Index (group 62) in the standard palette, where `BYLAYER` (or no index)
+takes the colour from the `LAYER` table. Each distinct colour becomes a linear
+material named `dxf-RRGGBB`; one colour throughout goes on the node, several go
+in the per-face `material` attribute. `BYBLOCK`, and a layer the drawing does
+not colour, leave the face without a material rather than guessing one.
+Colours are not written back yet.
+
+### VTK
+
+Legacy `.vtk` (ASCII and big-endian binary) `POLYDATA` and
+`UNSTRUCTURED_GRID`, and XML `.vtp` and `.vtu` with ASCII, base64 or appended
+data, raw or zlib-compressed, with 32- or 64-bit headers, in either byte order;
+multi-piece files are concatenated. Surface cells are fan-triangulated; volume
+cells (tetrahedra, hexahedra, voxels, wedges, pyramids and the corners of their
+quadratic forms) give their outer boundary, faces shared by two cells dropped.
+Point data is carried on vertices and cell data on faces, repeated for every
+triangle a cell produced; normals, 2-D texture coordinates and colours become
+the engine's own attributes. A file with no surface cells is a point cloud.
+Lines, polyhedra, field data and lookup tables are noted in the provenance.
+Refused, with a message: structured, rectilinear and image data, the LZ4 and
+LZMA compressors, and bit and string arrays. Read only.
 
 ### XYZ and PCD
 
