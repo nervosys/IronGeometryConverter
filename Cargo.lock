@@ -791,6 +791,7 @@ dependencies = [
  "cadmpeg-registry",
  "cadmpeg-tessellate",
  "iron-autodiff",
+ "iron-cad",
  "iron-codec",
  "iron-core",
  "iron-geom",
