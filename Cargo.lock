@@ -726,6 +726,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "iron-cad"
+version = "0.1.0"
+dependencies = [
+ "iron-codec",
+ "iron-core",
+ "iron-geom",
+]
+
+[[package]]
 name = "iron-cli"
 version = "0.1.0"
 dependencies = [

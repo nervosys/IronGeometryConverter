@@ -15,7 +15,8 @@ thiserror, clap, blake3 and lz4_flex. Anything else is ported.
 | miniz_oxide, flate2 | MIT (chosen from MIT / Zlib / Apache-2.0) | `iron-codec::inflate` | MIT OR Apache-2.0, with the MIT notice in `THIRD-PARTY-NOTICES.md` |
 | zip | MIT | `iron-codec::zip` | same |
 | roxmltree | MIT (chosen from MIT / Apache-2.0) | `iron-codec::xml` | same |
-| cadmpeg 0.6.12 | Apache-2.0 | `iron-cad` (planned) | **Apache-2.0 only**: a derivative of Apache-2.0 code cannot be offered under MIT, so the crate carries cadmpeg's licence and NOTICE, and states its changes |
+| ego-tree (inside roxmltree) | ISC | `iron-codec::xml` | same, with the ISC notice |
+| cadmpeg 0.6.12 | Apache-2.0 | `iron-cad` | **Apache-2.0 only**: a derivative of Apache-2.0 code cannot be offered under MIT, so the crate carries cadmpeg's licence and NOTICE, and states its changes |
 
 A port records its origin in its module documentation: crate, version and the
 files it follows. The licence text it owes goes in `THIRD-PARTY-NOTICES.md`.
@@ -27,7 +28,7 @@ dependents is not ported. That is why IronWebCharCoding exists.
 | # | Work | Replaces | Status |
 |---|---|---|---|
 | 1 | `iron-codec`: inflate and deflate (+ zlib, gzip), ZIP reader and writer, XML parser | flate2, miniz_oxide, zip, roxmltree | done: 3MF and SPZ use them; the crates stay in the tree only through cadmpeg |
-| 2 | Readers for VTK (legacy, XML), COLLADA, 3DS, FBX | (new formats) | in progress |
+| 2 | Readers for VTK (legacy, XML), COLLADA, 3DS, FBX | (new formats) | done (VTK, COLLADA, 3DS, FBX); LZMA- and LZ4-compressed VTK XML still refused |
 | 3 | `iron-cad`: IGES and SAT readers onto the engine's own B-rep and tessellator | cadmpeg-codec-iges, cadmpeg-codec-sat, cadmpeg-tessellate | planned |
 | 4 | `iron-cad`: the proprietary decoders (SolidWorks, Fusion 360, Inventor, CATIA V5, NX, Creo, Creo View, FreeCAD, Rhino, binary USD) | the remaining cadmpeg codecs | planned |
 | 5 | Remove cadmpeg | cadmpeg-* | planned |

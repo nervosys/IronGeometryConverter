@@ -1,0 +1,12 @@
+iron-cad
+Part of IronGeometryConverter (https://github.com/nervosys/IronGeometryConverter).
+
+This crate contains code ported from cadmpeg 0.6.12
+(https://github.com/cadmpeg/cadmpeg), Copyright the cadmpeg authors,
+licensed under the Apache License, Version 2.0. The ported code was
+modified: it is rewritten onto IronGeometryConverter's own B-rep, mesh and
+document types, and each module's documentation names the cadmpeg files it
+follows and what it changes.
+
+This crate as a whole is licensed under the Apache License, Version 2.0;
+see LICENSE-APACHE at the root of the repository.
