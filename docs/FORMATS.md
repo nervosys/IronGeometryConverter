@@ -26,6 +26,7 @@ traps are.
 | SPZ (`.spz`) | yes | — | — | — | 3DGS splats as a point cloud, with SH |
 | COLLADA (`.dae`) | yes | — | declared | yes | meshes, instancing, node transforms, `profile_COMMON` materials and textures |
 | 3DS (`.3ds`) | yes | — | — | yes | meshes, smoothing groups, materials and textures, keyframer hierarchy |
+| FBX (`.fbx`, 7.x binary and ASCII) | yes | — | declared | yes | bind-pose meshes, the Model hierarchy, materials and textures |
 | IGES | yes | — | mm | yes | exact solids, meshed on read |
 | ACIS (`.sat` `.sab` `.smt` `.smb`) | yes | — | mm | yes | exact solids, meshed on read |
 | Rhino (`.3dm`) | yes | — | mm | yes | exact solids, meshed on read |
@@ -106,6 +107,9 @@ MTL round-trips base colour, transparency, index of refraction, emission,
 roughness and texture slots. `Tr` and `d` are the same quantity written the
 opposite way round, which is how models import fully invisible; both are read
 correctly.
+
+`illum 0` (colour without lighting) is recorded as the `unlit` extra, the same
+way glTF's `KHR_materials_unlit` is, and written back as `illum 0`.
 
 ### PLY
 
@@ -301,6 +305,25 @@ self-illumination, two-sidedness and diffuse, bump and self-illumination map
 names. 3DS writes each colour twice, gamma-encoded and linear; the linear one is
 used, and a gamma-encoded one alone is converted. Lights, cameras and
 animation beyond the first position key are noted in the provenance. Read only.
+
+### FBX
+
+Binary FBX 7.0 to 7.7, with both the 32-bit and the 64-bit (7500 and later)
+record layouts and raw or zlib-compressed arrays, and ASCII FBX 7.x; FBX 6 and
+earlier is refused with a request to re-export. Meshes are fan-triangulated;
+normal, UV (every set: `uv`, `uv1`, ...) and colour layers are read in all four
+mapping modes, and a layer that cannot be applied is noted. Material layers
+become the per-face `material` attribute. A geometry used by several models is
+one mesh placed by several nodes. Node transforms follow the full FBX chain
+(offsets, pivots, pre- and post-rotation, every rotation order, defaults from
+the property templates); the geometric transform is baked into the mesh, with
+winding reversed when it mirrors. `GlobalSettings` gives the axes and unit.
+Materials take diffuse and emissive colour times their factors, alpha from
+`Opacity` or `TransparencyFactor`, shininess as a roughness estimate, and
+texture file names for ten slots. Animation, skinning, blend shapes, cameras
+and lights (kept as empty nodes), curves and embedded media are noted in the
+provenance, not read. Every array length and decompressed size is checked before
+anything is allocated. Read only.
 
 ### DXF
 
