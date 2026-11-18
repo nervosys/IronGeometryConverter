@@ -740,6 +740,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "iron-codec"
+version = "0.1.0"
+
+[[package]]
 name = "iron-core"
 version = "0.1.0"
 dependencies = [

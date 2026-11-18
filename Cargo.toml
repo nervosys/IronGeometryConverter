@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/iron-autodiff",
+    "crates/iron-codec",
     "crates/iron-core",
     "crates/iron-geom",
     "crates/iron-store",
@@ -25,6 +26,7 @@ description = "IronGeometryConverter: an agentic-first, fully differentiable 3D 
 
 [workspace.dependencies]
 iron-autodiff = { path = "crates/iron-autodiff", version = "0.1.0" }
+iron-codec = { path = "crates/iron-codec", version = "0.1.0" }
 iron-core = { path = "crates/iron-core", version = "0.1.0" }
 iron-geom = { path = "crates/iron-geom", version = "0.1.0" }
 iron-store = { path = "crates/iron-store", version = "0.1.0" }
