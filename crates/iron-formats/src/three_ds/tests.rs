@@ -280,7 +280,11 @@ fn material_properties() {
     let doc = read(&file(&[entry], &[])).unwrap();
     let m = &doc.materials[0];
     assert_eq!(m.name, "glass");
-    assert_eq!(m.base_color, [0.25, 0.5, 0.75, 0.75]);
+    // The float twin holds display values too: sRGB 0.25/0.5/0.75 in linear.
+    let want = [0.050876, 0.214041, 0.522522, 0.75];
+    for (got, want) in m.base_color.iter().zip(want) {
+        assert!((got - want).abs() < 1e-5, "{:?}", m.base_color);
+    }
     assert!((m.roughness - 0.2).abs() < 1e-6);
     assert!(m.double_sided);
     assert_eq!(
@@ -290,7 +294,7 @@ fn material_properties() {
 }
 
 #[test]
-fn colours_are_linear_and_the_linear_twin_wins() {
+fn colours_are_decoded_from_srgb_and_the_main_chunk_wins() {
     let diffuse = |chunks: &[Vec<u8>]| {
         let entry = chunk(
             MAT_ENTRY,
@@ -310,12 +314,15 @@ fn colours_are_linear_and_the_linear_twin_wins() {
     // Gamma-encoded floats too.
     let c = diffuse(&[chunk(0x0010, &f32s(&[0.5, 0.5, 0.5]))]);
     assert!((c[0] - 0.2140411).abs() < 1e-5, "{c:?}");
-    // With both written, the linear one is used, whichever comes first.
-    let gamma = chunk(0x0011, &[255, 255, 255]);
-    let linear = chunk(0x0012, &[51, 102, 153]);
-    let want = [0.2, 0.4, 0.6, 1.0];
-    assert_eq!(diffuse(&[gamma.clone(), linear.clone()]), want);
-    assert_eq!(diffuse(&[linear, gamma]), want);
+    // The twin chunk alone is display values too, as real files write it.
+    let c = diffuse(&[chunk(0x0012, &[255, 128, 0])]);
+    assert!((c[1] - 0.2158605).abs() < 1e-5, "{c:?}");
+    // With both written, the main chunk is used, whichever comes first.
+    let main = chunk(0x0011, &[255, 255, 255]);
+    let twin = chunk(0x0012, &[51, 102, 153]);
+    let want = [1.0, 1.0, 1.0, 1.0];
+    assert_eq!(diffuse(&[main.clone(), twin.clone()]), want);
+    assert_eq!(diffuse(&[twin, main]), want);
 }
 
 fn node_tag(name: &str, id: u16, parent: u16) -> Vec<u8> {

@@ -303,8 +303,9 @@ matrix, pivot and first position key are kept in node metadata. Instances in
 the keyframer are empty marker nodes, not shared meshes. Materials carry
 diffuse (as the base colour), ambient and specular, transparency, shininess,
 self-illumination, two-sidedness and diffuse, bump and self-illumination map
-names. 3DS writes each colour twice, gamma-encoded and linear; the linear one is
-used, and a gamma-encoded one alone is converted. Lights, cameras and
+names. 3DS writes each colour twice, in a main chunk and a "linear" twin that
+real files fill with the same display values; both are read as sRGB and
+converted to linear, the main chunk winning. Lights, cameras and
 animation beyond the first position key are noted in the provenance. Read only.
 
 ### FBX

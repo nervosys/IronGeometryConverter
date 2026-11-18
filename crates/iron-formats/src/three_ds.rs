@@ -38,9 +38,11 @@
 //!   does not declare one.
 //! * Texture coordinates are per vertex with `v` pointing up, the same as OBJ,
 //!   and are stored unchanged.
-//! * Colours end up linear, as the document holds them: the linear twin
-//!   (0x12/0x13) is used where the file has one, and otherwise the
-//!   gamma-encoded chunk (0x10/0x11) is converted from sRGB.
+//! * Colours end up linear, as the document holds them. Every colour chunk is
+//!   decoded as sRGB: the so-called linear twin (0x12/0x13) that writers put
+//!   beside the main chunk holds the same display values in real files (all
+//!   four materials of F3D's `iflamigm.3ds`, for one), and F3D and lib3ds read
+//!   them as display colours. The main chunk (0x10/0x11) wins when both appear.
 //! * Ignored (and noted in provenance): lights, cameras, rotation and scale
 //!   tracks, and every animation key after the first position.
 
@@ -204,8 +206,8 @@ struct Mat {
     ambient: Option<[f32; 3]>,
     diffuse: Option<[f32; 3]>,
     specular: Option<[f32; 3]>,
-    /// Whether the value came from a linear chunk (0x12/0x13), which wins
-    /// over the gamma-encoded one (0x10/0x11) 3DS writes beside it.
+    /// Whether the value came from the main chunk (0x10/0x11), which wins
+    /// over the twin (0x12/0x13) 3DS writes beside it.
     primary: [bool; 3],
     shininess: Option<f32>,
     transparency: Option<f32>,
@@ -237,8 +239,8 @@ struct Parser {
     cameras: usize,
 }
 
-/// A colour chunk's value, linear: 0x10 (float) and 0x11 (byte) are
-/// gamma-encoded and converted; 0x12 (byte) and 0x13 (float) are linear.
+/// A colour chunk's value, made linear: floats (0x10, 0x13) or bytes (0x11,
+/// 0x12), all holding display (sRGB) values.
 fn colour(c: &mut Cursor, id: u16) -> Result<[f32; 3]> {
     let rgb = if id == 0x0010 || id == 0x0013 {
         [c.f32()?, c.f32()?, c.f32()?]
@@ -249,11 +251,7 @@ fn colour(c: &mut Cursor, id: u16) -> Result<[f32; 3]> {
             c.u8()? as f32 / 255.0,
         ]
     };
-    Ok(if id == 0x0010 || id == 0x0011 {
-        rgb.map(srgb_to_linear)
-    } else {
-        rgb
-    })
+    Ok(rgb.map(srgb_to_linear))
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -396,7 +394,7 @@ impl Parser {
                 }
                 0x0010..=0x0013 if in_material => {
                     let rgb = colour(&mut c, id)?;
-                    let primary = id == 0x0012 || id == 0x0013;
+                    let primary = id == 0x0010 || id == 0x0011;
                     if let Some(m) = self.cur_mat.as_mut() {
                         let index = match parent {
                             MAT_AMBIENT => 0,
