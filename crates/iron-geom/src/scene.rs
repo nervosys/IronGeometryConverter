@@ -58,6 +58,8 @@ pub struct Material {
     pub name: String,
     /// Linear RGBA. Not sRGB — the conversion happens in the format readers,
     /// once, so that two files describing the same colour compare equal here.
+    /// An alpha below 1 makes the material blended unless the `alpha_mode`
+    /// extra says otherwise (`OPAQUE`, `MASK` with `alpha_cutoff`, or `BLEND`).
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,

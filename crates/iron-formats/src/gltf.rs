@@ -1124,14 +1124,23 @@ fn read_material(
     }
     material.double_sided = entry["doubleSided"].as_bool().unwrap_or(false);
 
-    if let Some(mode @ ("MASK" | "BLEND")) = entry["alphaMode"].as_str() {
-        material.extras.insert("alpha_mode".into(), mode.into());
-        if mode == "MASK" {
-            let cutoff = entry["alphaCutoff"].as_f64().unwrap_or(0.5);
-            material
-                .extras
-                .insert("alpha_cutoff".into(), cutoff.to_string());
+    // The engine reads a material whose alpha is below 1 and that names no mode
+    // as blended, as every other format means it; a glTF file that says OPAQUE
+    // (the default) over such an alpha keeps saying so.
+    match entry["alphaMode"].as_str() {
+        Some(mode @ ("MASK" | "BLEND")) => {
+            material.extras.insert("alpha_mode".into(), mode.into());
         }
+        _ if material.base_color[3] < 1.0 => {
+            material.extras.insert("alpha_mode".into(), "OPAQUE".into());
+        }
+        _ => {}
+    }
+    if entry["alphaMode"].as_str() == Some("MASK") {
+        let cutoff = entry["alphaCutoff"].as_f64().unwrap_or(0.5);
+        material
+            .extras
+            .insert("alpha_cutoff".into(), cutoff.to_string());
     }
 
     let slots = [
@@ -2212,7 +2221,14 @@ fn material_json(
         out["extensions"] = Value::Object(extensions);
     }
 
-    if let Some(mode @ ("MASK" | "BLEND")) = material.extras.get("alpha_mode").map(String::as_str) {
+    let mode = match material.extras.get("alpha_mode").map(String::as_str) {
+        Some(mode @ ("MASK" | "BLEND" | "OPAQUE")) => Some(mode),
+        // Translucent with no mode said: blended, or glTF's default would make
+        // it opaque and the alpha a reader brought would be lost.
+        _ if material.base_color[3] < 1.0 => Some("BLEND"),
+        _ => None,
+    };
+    if let Some(mode @ ("MASK" | "BLEND")) = mode {
         out["alphaMode"] = json!(mode);
         if mode == "MASK"
             && let Some(cutoff) = material

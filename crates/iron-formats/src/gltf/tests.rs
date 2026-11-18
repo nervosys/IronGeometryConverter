@@ -1255,6 +1255,35 @@ fn factors_a_material_leaves_out_take_the_gltf_defaults() {
 }
 
 #[test]
+fn a_translucent_material_with_no_mode_is_written_blended_and_opaque_stays_opaque() {
+    // A STEP or 3MF colour with alpha below 1 names no mode: glTF's default,
+    // OPAQUE, would drop the alpha, so it is written as BLEND.
+    let mut doc = Document::new(CoordinateFrame::GLTF);
+    doc.add_mesh_node(primitives::box_quads::<f64>(Vec3::splat(1.0)), None)
+        .unwrap();
+    let mut glass = iron_geom::scene::Material::named("glass");
+    glass.base_color = [1.0, 1.0, 1.0, 0.4];
+    doc.add_material(glass);
+    let written = write_json(&doc);
+    assert_eq!(written["materials"][0]["alphaMode"], "BLEND");
+
+    // A glTF file that says OPAQUE over an alpha below 1 is read and written so.
+    let value = json!({
+        "asset": { "version": "2.0" },
+        "materials": [{ "pbrMetallicRoughness": { "baseColorFactor": [1, 1, 1, 0.4] } }]
+    });
+    let doc = read_json(&value).unwrap();
+    assert_eq!(
+        doc.materials[0]
+            .extras
+            .get("alpha_mode")
+            .map(String::as_str),
+        Some("OPAQUE")
+    );
+    assert!(write_json(&doc)["materials"][0]["alphaMode"].is_null());
+}
+
+#[test]
 fn a_real_asset_with_embedded_textures_exposes_them() {
     // The igv repository's reference data; skipped where it is not checked out.
     let Ok(dir) = std::env::var("IGV_F3D_DATA") else {
