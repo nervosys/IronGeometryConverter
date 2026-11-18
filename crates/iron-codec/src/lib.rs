@@ -11,6 +11,10 @@
 //!   wrappers. The ZIP writer and the exporters use it.
 //! - [`zip`]: reading and writing ZIP archives (stored and deflated entries).
 //!   3MF and the CAD containers use it.
+//! - [`lzma`]: LZMA, LZMA2 and `.xz` decoding (decode-only). VTK XML's LZMA
+//!   compressor uses it.
+//! - [`lz4`]: the LZ4 block format (decode-only). VTK XML's LZ4 compressor
+//!   uses it.
 //! - [`xml`]: a read-only XML parser into a borrowed tree. 3MF, COLLADA and
 //!   VTK XML use it.
 //!
@@ -21,5 +25,7 @@
 
 pub mod deflate;
 pub mod inflate;
+pub mod lz4;
+pub mod lzma;
 pub mod xml;
 pub mod zip;

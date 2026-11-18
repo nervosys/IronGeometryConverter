@@ -1,6 +1,7 @@
 use super::*;
 use crate::registry::ImportContext;
 use iron_codec::deflate::{Level, zlib_compress};
+use iron_codec::inflate::crc32;
 
 fn read_legacy(bytes: &[u8]) -> Result<Document<f64>> {
     VtkImporter::legacy().read(bytes, &ImportContext::default())
@@ -159,9 +160,79 @@ fn binary_big_endian_legacy() {
 // --- XML ---
 
 #[derive(Clone, Copy)]
+enum Packer {
+    Lz4,
+    Lzma,
+}
+
+/// An LZ4 block holding `data` as one run of literals.
+fn lz4_literals(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![(data.len().min(15) as u8) << 4];
+    if data.len() >= 15 {
+        let mut rest = data.len() - 15;
+        while rest >= 255 {
+            out.push(255);
+            rest -= 255;
+        }
+        out.push(rest as u8);
+    }
+    out.extend_from_slice(data);
+    out
+}
+
+fn xz_vli(mut n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    while n >= 0x80 {
+        out.push((n & 0x7F) as u8 | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+    out
+}
+
+/// A `.xz` stream (CRC-32 check) whose one block stores `data` in an
+/// uncompressed LZMA2 chunk.
+fn xz_stored(data: &[u8]) -> Vec<u8> {
+    let flags = [0u8, 1];
+    let mut out = b"\xFD7zXZ\0".to_vec();
+    out.extend(flags);
+    out.extend(crc32(&flags).to_le_bytes());
+    let mut head = vec![2u8, 0, 0x21, 1, 0, 0, 0, 0];
+    head.extend(crc32(&head).to_le_bytes());
+    out.extend(&head);
+    let mut chunk = vec![1u8];
+    chunk.extend(((data.len() - 1) as u16).to_be_bytes());
+    chunk.extend(data);
+    chunk.push(0);
+    out.extend(&chunk);
+    let used = head.len() + chunk.len();
+    out.extend(vec![0u8; (4 - used % 4) % 4]);
+    out.extend(crc32(data).to_le_bytes());
+    let mut index = vec![0u8, 1];
+    index.extend(xz_vli(used + 4));
+    index.extend(xz_vli(data.len()));
+    while !index.len().is_multiple_of(4) {
+        index.push(0);
+    }
+    index.extend(crc32(&index).to_le_bytes());
+    out.extend(&index);
+    let mut footer = (((index.len() / 4) - 1) as u32).to_le_bytes().to_vec();
+    footer.extend(flags);
+    out.extend(crc32(&footer).to_le_bytes());
+    out.extend(footer);
+    out.extend(b"YZ");
+    out
+}
+
+#[derive(Clone, Copy)]
 enum Mode {
     Ascii,
-    Binary { compress: bool, wide: bool },
+    /// Base64 binary with 16-byte blocks packed by LZ4 or LZMA.
+    Packed(Packer),
+    Binary {
+        compress: bool,
+        wide: bool,
+    },
     AppendedRaw,
     AppendedB64,
 }
@@ -197,11 +268,13 @@ fn payload(data: &[u8], compress: bool, wide: bool) -> (Vec<u8>, Vec<u8>) {
     if !compress {
         return (word(data.len(), wide), data.to_vec());
     }
-    // 16-byte blocks, so anything longer exercises several and a partial last.
-    let chunks: Vec<Vec<u8>> = data
-        .chunks(16)
-        .map(|c| zlib_compress(c, Level::DEFAULT))
-        .collect();
+    packed_payload(data, wide, &|c| zlib_compress(c, Level::DEFAULT))
+}
+
+/// Like [`payload`], compressing 16-byte blocks with `pack`, so anything
+/// longer exercises several blocks and a partial last one.
+fn packed_payload(data: &[u8], wide: bool, pack: &dyn Fn(&[u8]) -> Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    let chunks: Vec<Vec<u8>> = data.chunks(16).map(pack).collect();
     let last = data.len() % 16;
     let mut header = word(chunks.len(), wide);
     header.extend(word(16, wide));
@@ -250,6 +323,17 @@ impl Writer {
                     ""
                 )
             }
+            Mode::Packed(packer) => {
+                let (h, p) = match packer {
+                    Packer::Lz4 => packed_payload(&bytes, false, &lz4_literals),
+                    Packer::Lzma => packed_payload(&bytes, false, &xz_stored),
+                };
+                format!(
+                    "{open} format=\"binary\">{}{}</DataArray>",
+                    b64(&h),
+                    b64(&p)
+                )
+            }
             Mode::AppendedRaw | Mode::AppendedB64 => {
                 let (h, p) = payload(&bytes, false, false);
                 let offset = self.appended.len();
@@ -294,6 +378,8 @@ fn vtp(mode: Mode) -> Vec<u8> {
             }
         ),
         Mode::Binary { compress: true, .. } => " compressor=\"vtkZLibDataCompressor\"".into(),
+        Mode::Packed(Packer::Lz4) => " compressor=\"vtkLZ4DataCompressor\"".into(),
+        Mode::Packed(Packer::Lzma) => " compressor=\"vtkLZMADataCompressor\"".into(),
         _ => String::new(),
     };
     let mut xml = format!(
@@ -341,6 +427,8 @@ fn every_vtp_encoding_gives_the_same_mesh() {
         },
         Mode::AppendedRaw,
         Mode::AppendedB64,
+        Mode::Packed(Packer::Lz4),
+        Mode::Packed(Packer::Lzma),
     ];
     let reference = read_xml(&vtp(Mode::Ascii)).unwrap();
     let r = mesh(&reference);
@@ -362,7 +450,7 @@ fn every_vtp_encoding_gives_the_same_mesh() {
 fn unsupported_compressors_and_types_are_refused() {
     let xml = String::from_utf8(vtp(Mode::Ascii)).unwrap().replace(
         "byte_order",
-        "compressor=\"vtkLZ4DataCompressor\" byte_order",
+        "compressor=\"vtkBrotliDataCompressor\" byte_order",
     );
     assert!(
         read_xml(xml.as_bytes())

@@ -348,7 +348,7 @@ Colours are not written back yet.
 
 Legacy `.vtk` (ASCII and big-endian binary) `POLYDATA` and
 `UNSTRUCTURED_GRID`, and XML `.vtp` and `.vtu` with ASCII, base64 or appended
-data, raw or zlib-compressed, with 32- or 64-bit headers, in either byte order;
+data, raw or compressed with zlib, LZMA (xz) or LZ4, with 32- or 64-bit headers, in either byte order;
 multi-piece files are concatenated. Surface cells are fan-triangulated; volume
 cells (tetrahedra, hexahedra, voxels, wedges, pyramids and the corners of their
 quadratic forms) give their outer boundary, faces shared by two cells dropped.
@@ -356,8 +356,8 @@ Point data is carried on vertices and cell data on faces, repeated for every
 triangle a cell produced; normals, 2-D texture coordinates and colours become
 the engine's own attributes. A file with no surface cells is a point cloud.
 Lines, polyhedra, field data and lookup tables are noted in the provenance.
-Refused, with a message: structured, rectilinear and image data, the LZ4 and
-LZMA compressors, and bit and string arrays. Read only.
+Refused, with a message: structured, rectilinear and image data, other
+compressors, and bit and string arrays. Read only.
 
 ### XYZ and PCD
 

@@ -89,12 +89,10 @@ fn a_grid_of_lines_becomes_a_cloud() {
     check("pdiag.vtu", 6992, None);
 }
 
+/// LZMA-compressed (`vtkLZMADataCompressor`) unstructured grid.
 #[test]
-fn lzma_compression_is_refused_clearly() {
-    if let Some(result) = load("dragon.vtu") {
-        let e = result.expect_err("LZMA data cannot be read").to_string();
-        assert!(e.contains("LZMA"), "{e}");
-    }
+fn lzma_compressed_dragon_reads() {
+    check("dragon.vtu", 13268, Some(26532));
 }
 
 #[test]

@@ -65,10 +65,46 @@ impl Stream<'_> {
     }
 }
 
+/// How a `.vtu`/`.vtp` file compresses its binary arrays, per block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Compressor {
+    None,
+    /// `vtkZLibDataCompressor`: each block is a zlib stream.
+    Zlib,
+    /// `vtkLZMADataCompressor`: each block is a complete `.xz` stream.
+    Lzma,
+    /// `vtkLZ4DataCompressor`: each block is a raw LZ4 block.
+    Lz4,
+}
+
+impl Compressor {
+    fn inflate(self, block: &[u8], expect: usize) -> Result<Vec<u8>> {
+        let out = match self {
+            Self::Zlib => iron_codec::inflate::zlib_decompress(block, expect)
+                .map_err(|e| error(Location::Unknown, format!("zlib block failed: {e}")))?,
+            Self::Lzma => iron_codec::lzma::xz_decompress(block, expect)
+                .map_err(|e| error(Location::Unknown, format!("LZMA block failed: {e}")))?,
+            Self::Lz4 => iron_codec::lz4::lz4_block_decompress(block, expect)
+                .map_err(|e| error(Location::Unknown, format!("LZ4 block failed: {e}")))?,
+            Self::None => block.to_vec(),
+        };
+        if out.len() != expect {
+            return Err(error(
+                Location::Unknown,
+                format!(
+                    "compressed block holds {} bytes, expected {expect}",
+                    out.len()
+                ),
+            ));
+        }
+        Ok(out)
+    }
+}
+
 struct Context {
     big_endian: bool,
     header: usize,
-    compressed: bool,
+    compressor: Compressor,
     appended: Option<(Vec<u8>, bool)>,
 }
 
@@ -91,12 +127,12 @@ impl Context {
         }
     }
 
-    /// The payload of one array: header, and zlib blocks if compressed.
+    /// The payload of one array: header, and compressed blocks if any.
     fn read_block(&self, s: &mut Stream) -> Result<Vec<u8>> {
         let hs = self.header;
         // In base64 an uncompressed array is one run (header, then data); a
         // compressed one is the block table as one run and all blocks as a second.
-        if !self.compressed {
+        if self.compressor == Compressor::None {
             let start = s.pos;
             let size = self.word(&s.take(hs)?);
             s.pos = start;
@@ -133,8 +169,7 @@ impl Context {
             } else {
                 block_size
             };
-            let inflated = iron_codec::inflate::zlib_decompress(&all[at..at + n], expect)
-                .map_err(|e| error(Location::Unknown, format!("zlib block failed: {e}")))?;
+            let inflated = self.compressor.inflate(&all[at..at + n], expect)?;
             out.extend_from_slice(&inflated);
             at += n;
         }
@@ -477,13 +512,15 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Piece> {
             ));
         }
     };
-    let compressed = match root.attribute("compressor") {
-        None | Some("") => false,
-        Some("vtkZLibDataCompressor") => true,
+    let compressor = match root.attribute("compressor") {
+        None | Some("") => Compressor::None,
+        Some("vtkZLibDataCompressor") => Compressor::Zlib,
+        Some("vtkLZMADataCompressor") => Compressor::Lzma,
+        Some("vtkLZ4DataCompressor") => Compressor::Lz4,
         Some(other) => {
             return Err(error(
                 Location::Unknown,
-                format!("compressor `{other}` is not supported; only zlib is"),
+                format!("compressor `{other}` is not supported; only zlib, LZMA and LZ4 are"),
             ));
         }
     };
@@ -530,7 +567,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Piece> {
     let ctx = Context {
         big_endian,
         header,
-        compressed,
+        compressor,
         appended,
     };
 
