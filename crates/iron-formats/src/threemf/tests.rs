@@ -2,12 +2,9 @@ use super::*;
 use crate::format::{Confidence, detect};
 use iron_core::LengthUnit;
 use iron_geom::attribute::{AttributeData, Domain, names};
-use std::io::Write;
 
 fn package(model: &str) -> Vec<u8> {
-    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
+    let mut zip = iron_codec::zip::ZipWriter::new();
     for (name, body) in [
         (
             "[Content_Types].xml",
@@ -19,10 +16,10 @@ fn package(model: &str) -> Vec<u8> {
         ),
         ("3D/3dmodel.model", model),
     ] {
-        zip.start_file(name, options).unwrap();
-        zip.write_all(body.as_bytes()).unwrap();
+        zip.add(name, body.as_bytes(), iron_codec::zip::METHOD_DEFLATED)
+            .unwrap();
     }
-    zip.finish().unwrap().into_inner()
+    zip.finish()
 }
 
 const TETRA: &str = r#"<vertices>

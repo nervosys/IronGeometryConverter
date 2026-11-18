@@ -77,17 +77,18 @@ fn f16_to_f64(h: u16) -> f64 {
 #[cfg(feature = "spz")]
 fn decode(bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
     use crate::splat::{SplatColumns, build_document, logit};
+    use iron_codec::inflate::gzip_decompress_head;
     use iron_core::{Location, Vec3};
-    use std::io::Read;
 
     let err = |detail: String| IronError::parse("spz", Location::Unknown, detail);
     if bytes.len() < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b {
         return Err(err("not a gzip stream (SPZ is gzip-compressed)".into()));
     }
-    let mut gz = flate2::read::GzDecoder::new(bytes);
-    let mut head = [0u8; 16];
-    gz.read_exact(&mut head)
-        .map_err(|e| err(format!("the gzip stream is damaged or too short: {e}")))?;
+    let head = gzip_decompress_head(bytes, 16)
+        .map_err(|e| err(format!("the gzip stream is damaged: {e}")))?;
+    if head.len() < 16 {
+        return Err(err("the gzip stream is too short for the SPZ header".into()));
+    }
     let u32_at = |o: usize| u32::from_le_bytes([head[o], head[o + 1], head[o + 2], head[o + 3]]);
     if u32_at(0) != MAGIC {
         return Err(err("the header magic is not NGSP".into()));
@@ -134,10 +135,9 @@ fn decode(bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
 
     // Never trust the declared count for an allocation: read at most `body`
     // bytes and see how many actually arrive.
-    let mut data = Vec::new();
-    gz.take(body as u64)
-        .read_to_end(&mut data)
+    let mut data = gzip_decompress_head(bytes, 16 + body)
         .map_err(|e| err(format!("the gzip stream is damaged: {e}")))?;
+    data.drain(..16);
     if data.len() < body {
         return Err(err(format!(
             "the header declares {n} splats ({body} bytes) but the stream holds {}",
@@ -236,8 +236,7 @@ fn decode(bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
 mod tests {
     use super::*;
     use crate::splat::{META_KEY, splat_sh_degree};
-    use flate2::{Compression, write::GzEncoder};
-    use std::io::Write;
+    use iron_codec::deflate::{Level, gzip_compress};
 
     /// `(position, alpha, rgb, scale, rot3, sh)` with `sh` of `3 * dim` bytes.
     type S = ([f64; 3], u8, [u8; 3], [u8; 3], [u8; 3], Vec<u8>);
@@ -259,9 +258,7 @@ mod tests {
         raw.extend(splats.iter().flat_map(|s| s.3));
         raw.extend(splats.iter().flat_map(|s| s.4));
         raw.extend(splats.iter().flat_map(|s| s.5.clone()));
-        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        gz.write_all(&raw).unwrap();
-        gz.finish().unwrap()
+        gzip_compress(&raw, Level::DEFAULT)
     }
 
     #[test]
@@ -336,9 +333,7 @@ mod tests {
         raw.extend_from_slice(&2u32.to_le_bytes());
         raw.extend_from_slice(&u32::MAX.to_le_bytes());
         raw.extend_from_slice(&[0, 12, 0, 0]);
-        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        gz.write_all(&raw).unwrap();
-        let file = gz.finish().unwrap();
+        let file = gzip_compress(&raw, Level::DEFAULT);
         let err = SpzImporter
             .read(&file, &ImportContext::default())
             .unwrap_err();

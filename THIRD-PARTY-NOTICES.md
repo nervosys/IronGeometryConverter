@@ -4,12 +4,12 @@ Parts of IronGeometryConverter are ported from other open-source projects
 (see `docs/PORTING.md`). Their licences require the notices below. Each
 ported module names its source in its documentation.
 
-Entries are added as ports land.
-
 ## miniz_oxide 0.9.1 and flate2 1.1.11 (MIT)
 
 Ported into `crates/iron-codec/src/inflate.rs` (DEFLATE, zlib and gzip
-decoding). The notices below are those of the two crates' MIT licence files.
+decoding) and `crates/iron-codec/src/deflate.rs` (the DEFLATE compressor, with
+zlib and gzip wrapping). The notices below are those of the two crates' MIT
+licence files.
 
 miniz_oxide 0.9.1 (`LICENSE-MIT.md`):
 
@@ -73,8 +73,8 @@ DEALINGS IN THE SOFTWARE.
 ## zip 9.6.1 (MIT)
 
 Ported into `crates/iron-codec/src/zip.rs` (reading stored and deflated ZIP
-entries, ZIP64, CP437 names). The notice below is that of the crate's
-`LICENSE` file.
+entries, ZIP64, CP437 names; writing stored and deflated entries with ZIP64
+records). The notice below is that of the crate's `LICENSE` file.
 
 ```
 The MIT License (MIT)
@@ -102,8 +102,10 @@ SOFTWARE.
 
 ## roxmltree 0.21.2 (MIT)
 
-Ported into `iron-codec::xml` (`crates/iron-codec/src/xml.rs`, `xml/`).
+Ported into `iron-codec::xml` (`crates/iron-codec/src/xml.rs`, `xml/`). The
+notice below is that of the crate's `LICENSE-MIT` file.
 
+```
 The MIT License (MIT)
 
 Copyright (c) 2018 Yevhenii Reizner
@@ -125,6 +127,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
 
 ## ego-tree (ISC)
 

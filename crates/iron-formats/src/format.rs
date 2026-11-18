@@ -84,6 +84,18 @@ pub enum Format {
     Splat,
     /// 3D Gaussian splats, Niantic SPZ (gzip-compressed).
     Spz,
+    /// VTK legacy `.vtk`, ASCII or binary.
+    VtkLegacy,
+    /// VTK XML polygonal data (`.vtp`).
+    VtkPolyData,
+    /// VTK XML unstructured grid (`.vtu`).
+    VtkUnstructured,
+    /// COLLADA 1.4/1.5 digital asset exchange (`.dae`), XML.
+    Collada,
+    /// Autodesk 3D Studio (`.3ds`), the binary chunk format.
+    ThreeDs,
+    /// Autodesk FBX, binary or ASCII.
+    Fbx,
 }
 
 /// A capacity to reserve for a count a file declared about itself.
@@ -140,6 +152,12 @@ impl Format {
         Format::ThreeMf,
         Format::Splat,
         Format::Spz,
+        Format::VtkLegacy,
+        Format::VtkPolyData,
+        Format::VtkUnstructured,
+        Format::Collada,
+        Format::ThreeDs,
+        Format::Fbx,
     ];
 
     /// A short, stable name, used by the CLI and the agent interface.
@@ -174,6 +192,12 @@ impl Format {
             Self::ThreeMf => "3mf",
             Self::Splat => "splat",
             Self::Spz => "spz",
+            Self::VtkLegacy => "vtk",
+            Self::VtkPolyData => "vtp",
+            Self::VtkUnstructured => "vtu",
+            Self::Collada => "dae",
+            Self::ThreeDs => "3ds",
+            Self::Fbx => "fbx",
         }
     }
 
@@ -201,6 +225,7 @@ impl Format {
                 "nx" => Some(Self::NxPart),
                 "creo" => Some(Self::CreoPart),
                 "catia" => Some(Self::CatiaPart),
+                "collada" => Some(Self::Collada),
                 _ => None,
             })
     }
@@ -234,6 +259,12 @@ impl Format {
             Self::ThreeMf => "3mf",
             Self::Splat => "splat",
             Self::Spz => "spz",
+            Self::VtkLegacy => "vtk",
+            Self::VtkPolyData => "vtp",
+            Self::VtkUnstructured => "vtu",
+            Self::Collada => "dae",
+            Self::ThreeDs => "3ds",
+            Self::Fbx => "fbx",
         }
     }
 
@@ -269,6 +300,12 @@ impl Format {
             "3mf" => &[Format::ThreeMf],
             "splat" => &[Format::Splat],
             "spz" => &[Format::Spz],
+            "vtk" => &[Format::VtkLegacy],
+            "vtp" => &[Format::VtkPolyData],
+            "vtu" => &[Format::VtkUnstructured],
+            "dae" => &[Format::Collada],
+            "3ds" => &[Format::ThreeDs],
+            "fbx" => &[Format::Fbx],
             _ => &[],
         }
     }
@@ -288,6 +325,7 @@ impl Format {
                 | Self::Step
                 | Self::Usda
                 | Self::Iges
+                | Self::Collada
         )
     }
 
@@ -312,6 +350,23 @@ impl Format {
         )
     }
 
+    /// A format this build reads but has no writer for, beyond the native CAD
+    /// formats (see [`Format::is_native_cad`]).
+    pub fn is_read_only(self) -> bool {
+        matches!(
+            self,
+            Self::ThreeMf
+                | Self::Splat
+                | Self::Spz
+                | Self::VtkLegacy
+                | Self::VtkPolyData
+                | Self::VtkUnstructured
+                | Self::Collada
+                | Self::ThreeDs
+                | Self::Fbx
+        )
+    }
+
     /// What kind of data the format is designed to carry.
     ///
     /// Reported so that a conversion can warn before it loses something: asking
@@ -320,8 +375,19 @@ impl Format {
     pub fn carries(self) -> Carries {
         match self {
             Self::StlAscii | Self::StlBinary | Self::Off => Carries::TrianglesOnly,
-            Self::Obj | Self::PlyAscii | Self::PlyBinary => Carries::MeshWithAttributes,
-            Self::Gltf | Self::Glb | Self::Usda | Self::ThreeMf => Carries::SceneWithMaterials,
+            Self::Obj
+            | Self::PlyAscii
+            | Self::PlyBinary
+            | Self::VtkLegacy
+            | Self::VtkPolyData
+            | Self::VtkUnstructured => Carries::MeshWithAttributes,
+            Self::Gltf
+            | Self::Glb
+            | Self::Usda
+            | Self::ThreeMf
+            | Self::Collada
+            | Self::ThreeDs
+            | Self::Fbx => Carries::SceneWithMaterials,
             Self::Xyz | Self::Pcd | Self::Splat | Self::Spz => Carries::PointsOnly,
             Self::Dxf => Carries::CurvesAndFacets,
             Self::Step
@@ -488,6 +554,17 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
             });
         }
     }
+    if head.starts_with(b"Kaydara FBX Binary  \0") {
+        return certain(Format::Fbx, "starts with the FBX binary magic");
+    }
+    if head.starts_with(b"# vtk DataFile Version") {
+        return certain(Format::VtkLegacy, "starts with the VTK legacy header");
+    }
+    // 3DS opens with the main chunk (id 0x4D4D) whose first child is almost
+    // always the version chunk (id 0x0002).
+    if head.len() >= 8 && head[..2] == [0x4d, 0x4d] && head[6..8] == [0x02, 0x00] {
+        return certain(Format::ThreeDs, "a 3DS main chunk opening with its version");
+    }
     if head.starts_with(b"PXR-USDC") {
         return certain(Format::UsdBinary, "starts with the USD crate magic");
     }
@@ -542,6 +619,29 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
             confidence: Confidence::Likely,
             reason: "an STL header with no facet records, so the 80-byte binary header",
         });
+    }
+
+    // XML formats name their root element near the top.
+    let trimmed = text.trim_start_matches('\u{FEFF}').trim_start();
+    if trimmed.starts_with('<') {
+        if text.contains("<COLLADA") {
+            return certain(Format::Collada, "XML with a COLLADA root element");
+        }
+        if text.contains("<VTKFile") {
+            if text.contains("\"PolyData\"") {
+                return certain(Format::VtkPolyData, "a VTKFile of type PolyData");
+            }
+            if text.contains("\"UnstructuredGrid\"") {
+                return certain(
+                    Format::VtkUnstructured,
+                    "a VTKFile of type UnstructuredGrid",
+                );
+            }
+        }
+    }
+    // ASCII FBX has no magic, but every exporter writes this comment first.
+    if trimmed.starts_with("; FBX ") {
+        return certain(Format::Fbx, "an ASCII FBX header comment");
     }
 
     if text.trim_start().starts_with('{') && text.contains("\"asset\"") {

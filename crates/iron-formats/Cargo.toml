@@ -20,9 +20,8 @@ cadmpeg-core = { workspace = true, optional = true }
 cadmpeg-ir = { workspace = true, optional = true }
 cadmpeg-registry = { workspace = true, optional = true }
 cadmpeg-tessellate = { workspace = true, optional = true }
-zip = { workspace = true, optional = true }
-roxmltree = { workspace = true, optional = true }
-flate2 = { workspace = true, optional = true }
+# Our own inflate, ZIP and XML (docs/PORTING.md).
+iron-codec.workspace = true
 
 [features]
 # On by default: reading the native formats of the CAD systems this engine sits
@@ -31,9 +30,9 @@ flate2 = { workspace = true, optional = true }
 default = ["native-cad", "threemf", "spz"]
 native-cad = ["dep:cadmpeg-core", "dep:cadmpeg-ir", "dep:cadmpeg-registry", "dep:cadmpeg-tessellate"]
 # 3MF: a zip archive of XML parts.
-threemf = ["dep:zip", "dep:roxmltree"]
+threemf = []
 # SPZ Gaussian splats: gzip-compressed.
-spz = ["dep:flate2"]
+spz = []
 
 [dev-dependencies]
 # The example cube the native-CAD tests encode into real IGES and Rhino files.

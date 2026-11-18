@@ -160,6 +160,44 @@ pub fn gzip_decompress(data: &[u8], limit: usize) -> Result<Vec<u8>> {
     }
 }
 
+/// The first `count` bytes a gzip stream decompresses to, or all of them if
+/// it holds fewer.
+///
+/// Decoding stops once `count` bytes are out, so a reader can inspect a
+/// header and bound the rest before inflating it. A member decoded in full
+/// has its CRC-32 and size verified, as in [`gzip_decompress`]; one cut short
+/// at `count` cannot be, and bytes after the stream are not examined.
+pub fn gzip_decompress_head(data: &[u8], count: usize) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(initial_capacity(data.len(), count));
+    let mut rest = data;
+    loop {
+        let header_len = gzip_header_len(rest)?;
+        let body = &rest[header_len..];
+        let start = out.len();
+        let used = match inflate_member(body, &mut out, start, count) {
+            Ok(used) => used,
+            Err(InflateError::OutputLimitExceeded { .. }) => return Ok(out),
+            Err(e) => return Err(e),
+        };
+        let trailer = body
+            .get(used..used + 8)
+            .ok_or(InflateError::UnexpectedEof)?;
+        let want_crc = u32::from_le_bytes([trailer[0], trailer[1], trailer[2], trailer[3]]);
+        let want_len = u32::from_le_bytes([trailer[4], trailer[5], trailer[6], trailer[7]]);
+        let member = &out[start..];
+        if crc32(member) != want_crc {
+            return Err(InflateError::ChecksumMismatch);
+        }
+        if member.len() as u64 & 0xffff_ffff != u64::from(want_len) {
+            return Err(InflateError::SizeMismatch);
+        }
+        rest = &body[used + 8..];
+        if out.len() == count || rest.len() < 2 || rest[..2] != [0x1f, 0x8b] {
+            return Ok(out);
+        }
+    }
+}
+
 /// Length of the gzip header at the start of `data`.
 fn gzip_header_len(data: &[u8]) -> Result<usize> {
     let fixed = data.get(..10).ok_or(InflateError::UnexpectedEof)?;
@@ -469,6 +507,8 @@ fn stored_block(bits: &mut Bits<'_>, out: &mut Vec<u8>, limit: usize) -> Result<
         .get(bits.pos..bits.pos + len)
         .ok_or(InflateError::UnexpectedEof)?;
     if out.len() + len > limit {
+        // Keep what fits, so that `gzip_decompress_head` can stop here.
+        out.extend_from_slice(&body[..limit.saturating_sub(out.len())]);
         return Err(InflateError::OutputLimitExceeded { limit });
     }
     out.extend_from_slice(body);
@@ -509,10 +549,15 @@ fn huffman_block(
         if d > out.len() - base {
             return Err(InflateError::InvalidDistance);
         }
+        let from = out.len() - d;
         if out.len() + len > limit {
+            // Copy what fits, so that `gzip_decompress_head` can stop here.
+            for k in 0..limit.saturating_sub(out.len()) {
+                let b = out[from + k];
+                out.push(b);
+            }
             return Err(InflateError::OutputLimitExceeded { limit });
         }
-        let from = out.len() - d;
         if d >= len {
             out.extend_from_within(from..from + len);
         } else {
@@ -699,6 +744,27 @@ mod tests {
         let out = inflate(&hex(BIG), LIMIT).unwrap();
         assert_eq!(out.len(), 65536);
         assert_eq!(out, text(65536));
+    }
+
+    #[test]
+    fn gzip_head_stops_at_the_count() {
+        let full = gzip_decompress(&hex(GZIP2), usize::MAX).unwrap();
+        for count in 0..=full.len() + 3 {
+            let head = gzip_decompress_head(&hex(GZIP2), count).unwrap();
+            assert_eq!(head, full[..count.min(full.len())], "count {count}");
+        }
+        let run = inflate(&hex(RUN), usize::MAX).unwrap();
+        let mut gz = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+        gz.extend_from_slice(&hex(RUN));
+        gz.extend_from_slice(&crc32(&run).to_le_bytes());
+        gz.extend_from_slice(&(run.len() as u32).to_le_bytes());
+        for count in [0, 1, 2, 257, 258, 259, 50_000, run.len()] {
+            assert_eq!(gzip_decompress_head(&gz, count).unwrap(), run[..count]);
+        }
+        let mut damaged = hex(GZIP);
+        let n = damaged.len();
+        damaged[n - 8] ^= 1;
+        assert!(gzip_decompress_head(&damaged, usize::MAX).is_err());
     }
 
     #[test]

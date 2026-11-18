@@ -12,7 +12,14 @@
 //!   flag bits),
 //! - `cp437.rs` (file names without the UTF-8 flag are IBM code page 437).
 //!
-//! What is omitted: writing, every compression method except stored (0) and
+//! The writing side ([`ZipWriter`]) follows `write.rs` and `spec.rs`: local
+//! headers, the central directory, the ZIP64 extra field and the ZIP64 end
+//! records. It omits streaming, `Seek`, data descriptors, comments, extra
+//! fields other than ZIP64, timestamps (every entry is dated 1980-01-01 so
+//! output is deterministic), permissions, encryption and every method except
+//! stored and deflated.
+//!
+//! What is omitted from reading: every compression method except stored (0) and
 //! deflated (8) (an entry with another method reads as
 //! [`ZipError::UnsupportedMethod`], the rest of the archive stays usable),
 //! encryption (ZipCrypto and AES entries read as [`ZipError::Encrypted`]),
@@ -25,7 +32,9 @@
 //! and CRC-32 are always verified. Input is untrusted: malformed archives are
 //! a [`ZipError`], never a panic.
 
+use crate::deflate::{Level, deflate};
 use crate::inflate::{InflateError, crc32, inflate};
+use std::collections::HashSet;
 use std::fmt;
 
 /// The most entries an archive may declare.
@@ -614,6 +623,218 @@ const CP437_HIGH: [char; 128] = [
     '\u{00b0}', '\u{2219}', '\u{00b7}', '\u{221a}', '\u{207f}', '\u{00b2}', '\u{25a0}', '\u{00a0}',
 ];
 
+/// DOS date for 1980-01-01 (year 0, month 1, day 1); the time is 00:00.
+const DOS_DATE: u16 = (1 << 5) | 1;
+const VERSION_DEFAULT: u16 = 20;
+const VERSION_ZIP64: u16 = 45;
+const FIELD_MAX: u64 = 0xFFFF_FFFF;
+
+struct WrittenEntry {
+    name: String,
+    method: u16,
+    flags: u16,
+    crc: u32,
+    compressed: u64,
+    uncompressed: u64,
+    offset: u64,
+}
+
+/// Builds a ZIP archive in memory. Entries are written as they are added;
+/// [`ZipWriter::finish`] appends the central directory.
+///
+/// Output is deterministic: every entry carries the DOS timestamp
+/// 1980-01-01 00:00. Sizes and offsets of 4 GiB or more, and more than 65,535
+/// entries, are written with ZIP64 records.
+pub struct ZipWriter {
+    buf: Vec<u8>,
+    entries: Vec<WrittenEntry>,
+    names: HashSet<String>,
+}
+
+impl Default for ZipWriter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ZipWriter {
+    /// An archive with no entries.
+    pub fn new() -> Self {
+        ZipWriter {
+            buf: Vec::new(),
+            entries: Vec::new(),
+            names: HashSet::new(),
+        }
+    }
+
+    /// Adds an entry named `name` holding `data`, as [`METHOD_STORED`] or
+    /// [`METHOD_DEFLATED`] (compressed at [`Level::DEFAULT`]). A name that is
+    /// not ASCII sets the UTF-8 flag. A name already added, a name over 65,535
+    /// bytes, and any other method are refused. A name ending in `/` is a
+    /// directory; give it empty data.
+    pub fn add(&mut self, name: &str, data: &[u8], method: u16) -> Result<()> {
+        if method != METHOD_STORED && method != METHOD_DEFLATED {
+            return Err(ZipError::UnsupportedMethod {
+                name: name.to_owned(),
+                method,
+            });
+        }
+        if name.len() > usize::from(u16::MAX) {
+            return Err(ZipError::Invalid(
+                "an entry name is longer than 65,535 bytes",
+            ));
+        }
+        if !self.names.insert(name.to_owned()) {
+            return Err(ZipError::Invalid("duplicate entry name"));
+        }
+        let deflated;
+        let body: &[u8] = if method == METHOD_DEFLATED {
+            deflated = deflate(data, Level::DEFAULT);
+            &deflated
+        } else {
+            data
+        };
+        let entry = WrittenEntry {
+            name: name.to_owned(),
+            method,
+            flags: if name.is_ascii() { 0 } else { FLAG_UTF8 },
+            crc: crc32(data),
+            compressed: body.len() as u64,
+            uncompressed: data.len() as u64,
+            offset: self.buf.len() as u64,
+        };
+
+        // Both sizes go in the local header's ZIP64 field, or neither.
+        let zip64 = entry.compressed >= FIELD_MAX || entry.uncompressed >= FIELD_MAX;
+        let version = if zip64 {
+            VERSION_ZIP64
+        } else {
+            VERSION_DEFAULT
+        };
+        let b = &mut self.buf;
+        b.extend_from_slice(&SIG_LOCAL.to_le_bytes());
+        b.extend_from_slice(&version.to_le_bytes());
+        b.extend_from_slice(&entry.flags.to_le_bytes());
+        b.extend_from_slice(&entry.method.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes()); // time
+        b.extend_from_slice(&DOS_DATE.to_le_bytes());
+        b.extend_from_slice(&entry.crc.to_le_bytes());
+        if zip64 {
+            b.extend_from_slice(&u32::MAX.to_le_bytes());
+            b.extend_from_slice(&u32::MAX.to_le_bytes());
+        } else {
+            b.extend_from_slice(&(entry.compressed as u32).to_le_bytes());
+            b.extend_from_slice(&(entry.uncompressed as u32).to_le_bytes());
+        }
+        b.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        b.extend_from_slice(&(if zip64 { 20u16 } else { 0 }).to_le_bytes());
+        b.extend_from_slice(name.as_bytes());
+        if zip64 {
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b.extend_from_slice(&16u16.to_le_bytes());
+            b.extend_from_slice(&entry.uncompressed.to_le_bytes());
+            b.extend_from_slice(&entry.compressed.to_le_bytes());
+        }
+        b.extend_from_slice(body);
+        self.entries.push(entry);
+        Ok(())
+    }
+
+    /// The finished archive: the entries, the central directory and the
+    /// end-of-central-directory record (with the ZIP64 record and locator when
+    /// the count, size or offset need them).
+    pub fn finish(mut self) -> Vec<u8> {
+        let dir_offset = self.buf.len() as u64;
+        let mut any_zip64 = false;
+        for e in &self.entries {
+            // Each field is saturated only if it needs to be, and the ZIP64
+            // field then holds exactly those, in this order.
+            let mut extra = Vec::new();
+            let mut field = |v: u64| -> u32 {
+                if v >= FIELD_MAX {
+                    extra.extend_from_slice(&v.to_le_bytes());
+                    u32::MAX
+                } else {
+                    v as u32
+                }
+            };
+            let uncompressed = field(e.uncompressed);
+            let compressed = field(e.compressed);
+            let offset = field(e.offset);
+            let zip64 = !extra.is_empty();
+            any_zip64 |= zip64;
+            let version = if zip64 {
+                VERSION_ZIP64
+            } else {
+                VERSION_DEFAULT
+            };
+            let extra_len = if zip64 { 4 + extra.len() } else { 0 };
+
+            let b = &mut self.buf;
+            b.extend_from_slice(&SIG_CENTRAL.to_le_bytes());
+            b.extend_from_slice(&version.to_le_bytes()); // made by
+            b.extend_from_slice(&version.to_le_bytes()); // needed
+            b.extend_from_slice(&e.flags.to_le_bytes());
+            b.extend_from_slice(&e.method.to_le_bytes());
+            b.extend_from_slice(&0u16.to_le_bytes());
+            b.extend_from_slice(&DOS_DATE.to_le_bytes());
+            b.extend_from_slice(&e.crc.to_le_bytes());
+            b.extend_from_slice(&compressed.to_le_bytes());
+            b.extend_from_slice(&uncompressed.to_le_bytes());
+            b.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
+            b.extend_from_slice(&(extra_len as u16).to_le_bytes());
+            b.extend_from_slice(&0u16.to_le_bytes()); // comment length
+            b.extend_from_slice(&0u16.to_le_bytes()); // disk
+            b.extend_from_slice(&0u16.to_le_bytes()); // internal attributes
+            let external = if e.name.ends_with('/') { 0x10u32 } else { 0 };
+            b.extend_from_slice(&external.to_le_bytes());
+            b.extend_from_slice(&offset.to_le_bytes());
+            b.extend_from_slice(e.name.as_bytes());
+            if zip64 {
+                b.extend_from_slice(&1u16.to_le_bytes());
+                b.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+                b.extend_from_slice(&extra);
+            }
+        }
+        let dir_size = self.buf.len() as u64 - dir_offset;
+        let count = self.entries.len() as u64;
+        let need64 = any_zip64
+            || count >= u64::from(u16::MAX)
+            || dir_size >= FIELD_MAX
+            || dir_offset >= FIELD_MAX;
+
+        let b = &mut self.buf;
+        if need64 {
+            let record_offset = b.len() as u64;
+            b.extend_from_slice(&SIG_EOCD64.to_le_bytes());
+            b.extend_from_slice(&((EOCD64_LEN - 12) as u64).to_le_bytes());
+            b.extend_from_slice(&VERSION_ZIP64.to_le_bytes());
+            b.extend_from_slice(&VERSION_ZIP64.to_le_bytes());
+            b.extend_from_slice(&0u32.to_le_bytes()); // this disk
+            b.extend_from_slice(&0u32.to_le_bytes()); // directory disk
+            b.extend_from_slice(&count.to_le_bytes());
+            b.extend_from_slice(&count.to_le_bytes());
+            b.extend_from_slice(&dir_size.to_le_bytes());
+            b.extend_from_slice(&dir_offset.to_le_bytes());
+            b.extend_from_slice(&SIG_LOCATOR64.to_le_bytes());
+            b.extend_from_slice(&0u32.to_le_bytes());
+            b.extend_from_slice(&record_offset.to_le_bytes());
+            b.extend_from_slice(&1u32.to_le_bytes()); // total disks
+        }
+        let sat16 = |v: u64| if need64 { u16::MAX } else { v as u16 };
+        let sat32 = |v: u64| if need64 { u32::MAX } else { v as u32 };
+        b.extend_from_slice(&SIG_EOCD.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        b.extend_from_slice(&sat16(count).to_le_bytes());
+        b.extend_from_slice(&sat16(count).to_le_bytes());
+        b.extend_from_slice(&sat32(dir_size).to_le_bytes());
+        b.extend_from_slice(&sat32(dir_offset).to_le_bytes());
+        b.extend_from_slice(&0u16.to_le_bytes());
+        self.buf
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -977,6 +1198,92 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn written(entries: &[(&str, &[u8], u16)]) -> Vec<u8> {
+        let mut w = ZipWriter::new();
+        for &(n, d, m) in entries {
+            w.add(n, d, m).unwrap();
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn writer_round_trips() {
+        let big = BODY.repeat(50);
+        let bytes = written(&[
+            ("a.txt", b"hello hello", METHOD_STORED),
+            ("dir/", b"", METHOD_STORED),
+            ("dir/b.txt", &big, METHOD_DEFLATED),
+            ("h\u{e9}llo-\u{fc}.txt", b"utf8 name", METHOD_DEFLATED),
+            ("empty", b"", METHOD_DEFLATED),
+            ("empty-stored", b"", METHOD_STORED),
+        ]);
+        let a = open(&bytes);
+        assert_eq!(a.len(), 6);
+        assert_eq!(read(&a, "a.txt").unwrap(), b"hello hello");
+        assert_eq!(a.by_name("a.txt").unwrap().method, METHOD_STORED);
+        assert!(a.by_name("dir/").unwrap().is_dir());
+        assert_eq!(read(&a, "dir/").unwrap(), b"");
+        let e = a.by_name("dir/b.txt").unwrap();
+        assert_eq!(e.method, METHOD_DEFLATED);
+        assert!(e.compressed_size < e.uncompressed_size / 4);
+        assert_eq!(a.read(e, BIG).unwrap(), big);
+        let e = a.by_name("h\u{e9}llo-\u{fc}.txt").unwrap();
+        assert_ne!(e.flags & FLAG_UTF8, 0);
+        assert_eq!(a.read(e, BIG).unwrap(), b"utf8 name");
+        assert_eq!(a.by_name("a.txt").unwrap().flags & FLAG_UTF8, 0);
+        assert_eq!(read(&a, "empty").unwrap(), b"");
+        assert_eq!(read(&a, "empty-stored").unwrap(), b"");
+        // Deterministic.
+        let one = [("a.txt", &b"hello hello"[..], METHOD_STORED)];
+        assert_eq!(written(&one), written(&one));
+    }
+
+    #[test]
+    fn writer_refuses_bad_adds() {
+        let mut w = ZipWriter::default();
+        w.add("x", b"1", METHOD_STORED).unwrap();
+        assert!(matches!(
+            w.add("x", b"2", METHOD_DEFLATED),
+            Err(ZipError::Invalid(_))
+        ));
+        assert!(matches!(
+            w.add("y", b"2", 12),
+            Err(ZipError::UnsupportedMethod { method: 12, .. })
+        ));
+        assert!(matches!(
+            w.add(&"n".repeat(70_000), b"", METHOD_STORED),
+            Err(ZipError::Invalid(_))
+        ));
+        // The refused adds left no trace.
+        let bytes = w.finish();
+        assert_eq!(open(&bytes).len(), 1);
+        assert_eq!(open(&ZipWriter::new().finish()).len(), 0);
+    }
+
+    #[test]
+    fn writer_zip64_entry_count() {
+        let mut w = ZipWriter::new();
+        for i in 0..70_000u32 {
+            w.add(&format!("e/{i}"), &i.to_le_bytes(), METHOD_STORED)
+                .unwrap();
+        }
+        let bytes = w.finish();
+        assert!(
+            bytes
+                .windows(4)
+                .rposition(|w| w == SIG_EOCD64.to_le_bytes())
+                .is_some()
+        );
+        let a = open(&bytes);
+        assert_eq!(a.len(), 70_000);
+        for i in [0u32, 1, 65_534, 65_535, 65_536, 69_999] {
+            assert_eq!(read(&a, &format!("e/{i}")).unwrap(), i.to_le_bytes());
+        }
+        // A small archive has no ZIP64 record.
+        let small = written(&[("a", b"x", METHOD_STORED)]);
+        assert!(!small.windows(4).any(|w| w == SIG_EOCD64.to_le_bytes()));
     }
 
     fn read_everything(bytes: &[u8]) {

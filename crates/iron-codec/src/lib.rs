@@ -7,8 +7,10 @@
 //! - [`inflate`]: DEFLATE (RFC 1951), with the zlib (RFC 1950) and gzip
 //!   (RFC 1952) wrappers. 3MF and ZIP entries, SPZ, FBX arrays, VTK XML
 //!   appended data and PNG-free texture paths use it.
-//! - [`zip`]: reading ZIP archives (stored and deflated entries). 3MF and the
-//!   CAD containers use it.
+//! - [`deflate`]: the matching compressor (levels 0 to 10), with zlib and gzip
+//!   wrappers. The ZIP writer and the exporters use it.
+//! - [`zip`]: reading and writing ZIP archives (stored and deflated entries).
+//!   3MF and the CAD containers use it.
 //! - [`xml`]: a read-only XML parser into a borrowed tree. 3MF, COLLADA and
 //!   VTK XML use it.
 //!
@@ -17,6 +19,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod deflate;
 pub mod inflate;
 pub mod xml;
 pub mod zip;

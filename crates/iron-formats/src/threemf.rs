@@ -67,21 +67,21 @@ fn read(bytes: &[u8], context: &ImportContext) -> Result<iron_geom::Document<f64
 mod imp {
     use crate::format::reserve_for;
     use crate::registry::ImportContext;
+    use iron_codec::xml::Node as Xml;
+    use iron_codec::zip::{ZipArchive, ZipError};
     use iron_core::{
         CoordinateFrame, EntityId, IronError, LengthUnit, Location, Mat4, Result, Transform, Vec3,
         Vec4,
     };
     use iron_geom::attribute::{AttributeData, Domain, names};
     use iron_geom::{Document, GeometryRef, Material, Mesh, Node};
-    use roxmltree::Node as Xml;
     use std::collections::{BTreeSet, HashMap};
-    use std::io::Read;
 
-    /// The most a single XML part may inflate to. A zip declares its own sizes,
-    /// so the limit is applied to what is actually read. The part is parsed
+    /// The most a single XML part may inflate to, checked against the size the
+    /// zip declares and again against what actually inflates. The part is parsed
     /// into a DOM several times its own size, and a zip of repetitive XML
     /// compresses ~1000:1, so this stays well under available memory.
-    const MAX_PART_BYTES: u64 = 256 << 20;
+    const MAX_PART_BYTES: usize = 256 << 20;
     /// The deepest component nesting followed; deeper is a cycle or an attack.
     const MAX_DEPTH: usize = 64;
     /// The most nodes a build may instantiate, so that components that
@@ -125,7 +125,7 @@ mod imp {
 
     pub(super) fn read(bytes: &[u8], _context: &ImportContext) -> Result<Document<f64>> {
         let xml = model_part(bytes)?;
-        let parsed = roxmltree::Document::parse(&xml)
+        let parsed = iron_codec::xml::Document::parse(&xml)
             .map_err(|e| bad(format!("the model part is not valid XML: {e}")))?;
         let root = parsed.root_element();
         if root.tag_name().name() != "model" {
@@ -306,22 +306,15 @@ mod imp {
 
     /// The XML text of the package's model part.
     fn model_part(bytes: &[u8]) -> Result<String> {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
-            .map_err(|e| bad(format!("not a readable zip package: {e}")))?;
-
-        let find = |archive: &zip::ZipArchive<_>, wanted: &str| -> Option<String> {
-            (0..archive.len())
-                .filter_map(|i| archive.name_for_index(i).and_then(|n| n.ok()))
-                .find(|n| n.trim_start_matches('/').eq_ignore_ascii_case(wanted))
-                .map(|n| n.into_owned())
-        };
+        let archive =
+            ZipArchive::new(bytes).map_err(|e| bad(format!("not a readable zip package: {e}")))?;
 
         // The package relationships name the model part; the conventional path
         // is the fallback.
         let mut target = "3D/3dmodel.model".to_string();
-        if let Some(rels_name) = find(&archive, "_rels/.rels")
-            && let Ok(text) = read_part(&mut archive, &rels_name)
-            && let Ok(rels) = roxmltree::Document::parse(&text)
+        if archive.by_name_ignore_case("_rels/.rels").is_some()
+            && let Ok(text) = read_part(&archive, "_rels/.rels")
+            && let Ok(rels) = iron_codec::xml::Document::parse(&text)
             && let Some(t) = rels
                 .descendants()
                 .filter(|n| n.tag_name().name() == "Relationship")
@@ -330,30 +323,27 @@ mod imp {
         {
             target = t.trim_start_matches('/').to_string();
         }
-        let name = find(&archive, &target)
-            .ok_or_else(|| bad(format!("the package has no `{target}` part")))?;
-        read_part(&mut archive, &name)
+        if archive.by_name_ignore_case(&target).is_none() {
+            return Err(bad(format!("the package has no `{target}` part")));
+        }
+        read_part(&archive, &target)
     }
 
-    fn read_part<R: std::io::Read + std::io::Seek>(
-        archive: &mut zip::ZipArchive<R>,
-        name: &str,
-    ) -> Result<String> {
-        let file = archive
-            .by_name(name)
-            .map_err(|e| bad(format!("reading `{name}`: {e}")))?;
-        let mut text = String::new();
-        let read = file
-            .take(MAX_PART_BYTES + 1)
-            .read_to_string(&mut text)
-            .map_err(|e| bad(format!("reading `{name}`: {e}")))?;
-        if read as u64 > MAX_PART_BYTES {
-            return Err(IronError::refused(format!(
+    /// The text of the part named `wanted`, matched ignoring case and a
+    /// leading slash as OPC part names are.
+    fn read_part(archive: &ZipArchive<'_>, wanted: &str) -> Result<String> {
+        let entry = archive
+            .by_name_ignore_case(wanted)
+            .ok_or_else(|| bad(format!("the package has no `{wanted}` part")))?;
+        let name = &entry.name;
+        let bytes = archive.read(entry, MAX_PART_BYTES).map_err(|e| match e {
+            ZipError::TooLarge { .. } => IronError::refused(format!(
                 "`{name}` inflates past {} MiB",
                 MAX_PART_BYTES >> 20
-            )));
-        }
-        Ok(text)
+            )),
+            e => bad(format!("reading `{name}`: {e}")),
+        })?;
+        String::from_utf8(bytes).map_err(|_| bad(format!("`{name}` is not UTF-8 text")))
     }
 
     fn child<'a, 'i>(node: Xml<'a, 'i>, name: &str) -> Option<Xml<'a, 'i>> {

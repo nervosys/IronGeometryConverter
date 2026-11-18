@@ -66,7 +66,9 @@
 
 #[cfg(feature = "native-cad")]
 pub mod cad;
+pub mod collada;
 pub mod dxf;
+pub mod fbx;
 pub mod format;
 pub mod gltf;
 pub mod igx;
@@ -80,8 +82,10 @@ pub mod splat;
 pub mod spz;
 pub mod step;
 pub mod stl;
+pub mod three_ds;
 pub mod threemf;
 pub mod usda;
+pub mod vtk;
 
 pub use format::{Carries, Confidence, Detection, Format, detect, detect_path};
 pub use postprocess::{Pipeline, PipelineReport, Step};
@@ -109,6 +113,12 @@ impl Registry {
         registry.register_importer(Arc::new(threemf::ThreeMfImporter));
         registry.register_importer(Arc::new(splat::SplatImporter));
         registry.register_importer(Arc::new(spz::SpzImporter));
+        registry.register_importer(Arc::new(vtk::VtkImporter::legacy()));
+        registry.register_importer(Arc::new(vtk::VtkImporter::poly_data()));
+        registry.register_importer(Arc::new(vtk::VtkImporter::unstructured()));
+        registry.register_importer(Arc::new(collada::ColladaImporter));
+        registry.register_importer(Arc::new(three_ds::ThreeDsImporter));
+        registry.register_importer(Arc::new(fbx::FbxImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {
             registry.register_importer(Arc::new(cad::CadImporter::new(format)));
@@ -205,7 +215,7 @@ mod tests {
         let registry = Registry::with_builtins();
         for format in Format::ALL
             .iter()
-            .filter(|f| !f.is_native_cad() && !matches!(f, Format::ThreeMf) && !matches!(f, Format::Splat | Format::Spz))
+            .filter(|f| !f.is_native_cad() && !f.is_read_only())
         {
             assert!(
                 registry.can_write(*format),
