@@ -50,8 +50,9 @@ use crate::registry::{ImportContext, Importer};
 use iron_core::{
     CoordinateFrame, EntityId, IronError, Location, Mat4, Result, Transform, Vec3, Vec4,
 };
+use iron_geom::attribute::names;
 use iron_geom::scene::{GeometryRef, Material, Node};
-use iron_geom::{Document, Mesh};
+use iron_geom::{AttributeData, Document, Domain, Mesh};
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
@@ -303,6 +304,7 @@ fn translate(ir: &CadIr, context: &ImportContext) -> Result<Document<f64>> {
     let mut tessellator = Tessellator::new(ir, Options::default());
     let (mut meshed, mut refused) = (0usize, 0usize);
     let mut first_refusal = None;
+    let mut colours = Colours::default();
     for face in &model.faces {
         let Some(body) = shell_body.get(&face.shell) else {
             continue;
@@ -310,6 +312,9 @@ fn translate(ir: &CadIr, context: &ImportContext) -> Result<Document<f64>> {
         match tessellator.face(&face.id) {
             Ok(mesh) => {
                 let builder = builders.entry(body.clone()).or_default();
+                builder.current = face
+                    .color
+                    .map(|c| colours.index(&mut document, c, &format!("{base}-face-colour")));
                 let corners: Vec<[f64; 3]> =
                     mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect();
                 for t in &mesh.triangles {
@@ -351,7 +356,7 @@ fn translate(ir: &CadIr, context: &ImportContext) -> Result<Document<f64>> {
     // One mesh per body, in the body's own placement.
     let mut body_mesh = HashMap::new();
     let mut body_material = HashMap::new();
-    let mut materials: HashMap<[u32; 4], EntityId> = HashMap::new();
+    let mut open_bodies = 0usize;
     for (index, body) in model.bodies.iter().enumerate() {
         let Some(builder) = builders.remove(&body.id) else {
             continue;
@@ -366,22 +371,39 @@ fn translate(ir: &CadIr, context: &ImportContext) -> Result<Document<f64>> {
         let mut mesh = builder.finish(body.transform.map(|t| t.rows()));
         mesh.name = name.clone();
         mesh.validate()?;
+        // An open body (trimmed surfaces with no shell, as IGES often carries)
+        // has no inside, so nothing says which side faces the viewer: its
+        // materials are two-sided, or a culling renderer drops half of it.
+        let open = iron_geom::Adjacency::build(&mesh).boundary_edge_count() > 0;
+        let face_materials: Vec<usize> = match mesh.attributes.get(names::MATERIAL) {
+            Some(a) => match &a.data {
+                AttributeData::Int(v) => {
+                    v.iter().filter(|i| **i >= 0).map(|i| *i as usize).collect()
+                }
+                _ => Vec::new(),
+            },
+            None => Vec::new(),
+        };
         body_mesh.insert(body.id.clone(), document.add_mesh(mesh));
 
-        if let Some(color) = body.color {
-            let rgba = [
-                srgb_to_linear(color.r()),
-                srgb_to_linear(color.g()),
-                srgb_to_linear(color.b()),
-                color.a(),
-            ];
-            let key = rgba.map(f32::to_bits);
-            let id = *materials.entry(key).or_insert_with(|| {
-                let mut material = Material::named(format!("{name}-colour"));
-                material.base_color = rgba;
-                document.add_material(material)
-            });
-            body_material.insert(body.id.clone(), id);
+        let body_index = match body.color {
+            Some(color) => Some(colours.index(&mut document, color, &format!("{name}-colour"))),
+            None if open => Some(colours.open_surface(&mut document, &base)),
+            None => None,
+        };
+        if open {
+            open_bodies += 1;
+            for i in face_materials
+                .into_iter()
+                .chain(body_index.map(|i| i as usize))
+            {
+                if let Some(m) = document.materials.get_mut(i) {
+                    m.double_sided = true;
+                }
+            }
+        }
+        if let Some(index) = body_index {
+            body_material.insert(body.id.clone(), document.materials[index as usize].id);
         }
     }
     if !loose_display.is_empty() {
@@ -418,7 +440,8 @@ fn translate(ir: &CadIr, context: &ImportContext) -> Result<Document<f64>> {
         "import_cad",
         format!(
             "{} bodies; {meshed} faces tessellated, {refused} refused{}; {from_display} display \
-             tessellations used; {} occurrences placed",
+             tessellations used; {} occurrences placed; {open_bodies} open bodies drawn \
+             two-sided",
             body_mesh.len(),
             first_refusal.map_or_else(String::new, |r| format!(" (first: {r})")),
             placed.values().sum::<usize>()
@@ -593,6 +616,10 @@ struct MeshBuilder {
     positions: Vec<Vec3<f64>>,
     indices: Vec<u32>,
     lookup: HashMap<[u64; 3], u32>,
+    /// The material index the next triangles take: their face's colour.
+    current: Option<i64>,
+    /// Each triangle's material index, `-1` for none.
+    materials: Vec<i64>,
 }
 
 impl MeshBuilder {
@@ -611,6 +638,7 @@ impl MeshBuilder {
             return;
         }
         self.indices.extend_from_slice(&corners);
+        self.materials.push(self.current.unwrap_or(-1));
     }
 
     fn vertex(&mut self, p: [f64; 3]) -> u32 {
@@ -637,7 +665,60 @@ impl MeshBuilder {
                 );
             }
         }
-        Mesh::from_triangles(self.positions, self.indices)
+        let mut mesh = Mesh::from_triangles(self.positions, self.indices);
+        // Per-face colours, when any face had one, as STEP's B-reps carry them;
+        // the rest of the mesh keeps its node's material.
+        if self.materials.iter().any(|m| *m >= 0) && self.materials.len() == mesh.num_faces() {
+            mesh.attributes.set(
+                names::MATERIAL,
+                Domain::Face,
+                AttributeData::Int(self.materials),
+            );
+        }
+        mesh
+    }
+}
+
+/// The document materials made for CAD colours, one per distinct colour.
+#[derive(Default)]
+struct Colours {
+    made: HashMap<[u32; 4], i64>,
+    open: Option<i64>,
+}
+
+impl Colours {
+    /// The index in the document's material table of the material for `color`,
+    /// made (and named `name`) the first time the colour is seen.
+    fn index(
+        &mut self,
+        document: &mut Document<f64>,
+        color: cadmpeg_ir::topology::Color,
+        name: &str,
+    ) -> i64 {
+        // `+ 0.0` turns -0.0 into 0.0, so the two zeros share a material.
+        let rgba = [
+            srgb_to_linear(color.r()) + 0.0,
+            srgb_to_linear(color.g()) + 0.0,
+            srgb_to_linear(color.b()) + 0.0,
+            color.a() + 0.0,
+        ];
+        *self.made.entry(rgba.map(f32::to_bits)).or_insert_with(|| {
+            let mut material = Material::named(name);
+            material.base_color = rgba;
+            document.add_material(material);
+            document.materials.len() as i64 - 1
+        })
+    }
+
+    /// The index of the neutral material given to uncoloured open bodies, made
+    /// on first use: the engine's default colour, two-sided.
+    fn open_surface(&mut self, document: &mut Document<f64>, base: &str) -> i64 {
+        *self.open.get_or_insert_with(|| {
+            let mut material = Material::named(format!("{base}-surface"));
+            material.double_sided = true;
+            document.add_material(material);
+            document.materials.len() as i64 - 1
+        })
     }
 }
 
@@ -724,6 +805,61 @@ mod tests {
     }
 
     #[test]
+    fn a_face_colour_becomes_the_material_of_that_face_s_triangles() {
+        use cadmpeg_ir::topology::Color;
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube builds");
+        let orange = Color::new(1.0, 0.5, 0.0, 1.0).unwrap();
+        ir.model.faces[0].color = Some(orange);
+        ir.model.faces[1].color = Some(orange);
+        let document = translate(&ir, &ImportContext::default()).unwrap();
+        // One material for the shared colour, linear, named for the faces.
+        assert_eq!(document.materials.len(), 1);
+        let m = &document.materials[0];
+        assert!(
+            (m.base_color[1] - 0.21404).abs() < 1e-4,
+            "{:?}",
+            m.base_color
+        );
+        let mesh = &document.meshes[0];
+        let AttributeData::Int(v) = &mesh.attributes.get(names::MATERIAL).unwrap().data else {
+            panic!("material is not an integer attribute");
+        };
+        assert_eq!(v.len(), mesh.num_faces());
+        // Two of six square faces, two triangles each at least: a third of the
+        // triangles or so are coloured and the rest are not.
+        let coloured = v.iter().filter(|i| **i == 0).count();
+        assert!(coloured > 0 && coloured < v.len(), "{v:?}");
+        assert!(v.iter().all(|i| *i == 0 || *i == -1), "{v:?}");
+    }
+
+    #[test]
+    fn an_uncoloured_cad_body_has_no_material_attribute() {
+        let ir = cadmpeg_ir::examples::unit_cube().expect("the example cube builds");
+        let document = translate(&ir, &ImportContext::default()).unwrap();
+        assert!(document.meshes[0].attributes.get(names::MATERIAL).is_none());
+        // A closed solid has an inside, so it gets no two-sided material either.
+        assert!(document.materials.is_empty());
+    }
+
+    #[test]
+    fn an_open_body_is_drawn_two_sided() {
+        use cadmpeg_ir::topology::Color;
+        // The cube with one face gone is an open sheet: its material, and the
+        // neutral one an uncoloured open body is given, are two-sided.
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube builds");
+        ir.model.faces.remove(0);
+        let document = translate(&ir, &ImportContext::default()).unwrap();
+        assert_eq!(document.materials.len(), 1);
+        assert!(document.materials[0].double_sided);
+
+        ir.model.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
+        let document = translate(&ir, &ImportContext::default()).unwrap();
+        assert_eq!(document.materials.len(), 1);
+        assert!(document.materials[0].double_sided);
+        assert_eq!(document.materials[0].base_color[2], 1.0);
+    }
+
+    #[test]
     fn iges_is_recognised_by_its_columns_without_an_extension() {
         let bytes = cube_as("iges");
         let detection = crate::detect(&bytes, None).unwrap();
@@ -735,7 +871,7 @@ mod tests {
     fn a_rhino_file_is_recognised_by_its_header() {
         // cadmpeg 0.6.12's Rhino encoder cannot yet write the example cube, so
         // the read path is exercised by the IGES tests and this checks routing.
-        let head = b"3D Geometry File Format        7    ";
+        let head = b"3D Geometry File Format        7\0\0\0\0";
         let detection = crate::detect(head, Some(Path::new("part.bin"))).unwrap();
         assert_eq!(detection.format, Format::Rhino);
         assert_eq!(Format::candidates_for_extension("3dm"), &[Format::Rhino]);

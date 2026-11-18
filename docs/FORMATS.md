@@ -312,6 +312,8 @@ What arrives:
 |---|---|
 | a body | one mesh, tessellated face by face and welded at shared edge samples, so a solid is closed and has a volume |
 | a body's placement and colour | applied to the mesh; colour as a linear `Material` |
+| a face's colour | a linear `Material`, one per distinct colour, indexed by the mesh's per-face `material` attribute (`-1` where a face has none and takes its body's) |
+| an open body (surfaces with no closed shell, as IGES trimmed surfaces often are) | its materials are two-sided, and an uncoloured one gets a neutral two-sided material: a sheet has no inside, so nothing says which side faces the viewer |
 | a product occurrence | a scene node with its placement relative to its container, and a child per body |
 | a part used by several occurrences | one mesh, several nodes |
 | a reference to another file | a node with `external_reference` metadata; not followed |
