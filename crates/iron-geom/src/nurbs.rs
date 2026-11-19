@@ -209,6 +209,18 @@ impl<S: Scalar> NurbsCurve<S> {
     /// keeps the whole evaluation to multiplies, adds and one divide, all of
     /// which differentiate cleanly.
     pub fn evaluate(&self, t: S) -> Vec3<S> {
+        let (point, w) = self.evaluate_homogeneous(t);
+        if w.value().abs() > 0.0 {
+            point / w
+        } else {
+            point
+        }
+    }
+
+    /// The curve at `t` in homogeneous form: the weighted point and its
+    /// weight, before the projective divide. A rational surface combines rows
+    /// in this form, so weights that vary across rows still count.
+    fn evaluate_homogeneous(&self, t: S) -> (Vec3<S>, S) {
         let p = self.degree;
         let span = self.knots.span(p, t);
         let knots = &self.knots.values;
@@ -241,12 +253,7 @@ impl<S: Scalar> NurbsCurve<S> {
             }
         }
 
-        let (point, w) = d[p];
-        if w.value().abs() > 0.0 {
-            point / w
-        } else {
-            point
-        }
+        d[p]
     }
 
     /// First derivative with respect to the curve parameter, by finite
@@ -362,16 +369,32 @@ impl<S: Scalar> NurbsSurface<S> {
     /// By evaluating each `u`-row as a curve in `v`, then a curve through those
     /// results in `u`. Slower than a direct basis-function evaluation, and
     /// chosen anyway: it reuses one tested evaluator instead of maintaining a
-    /// second, and the rational weights are handled correctly in both directions
-    /// without the special cases that a hand-written tensor product accumulates.
+    /// second.
+    ///
+    /// The rows are combined in homogeneous form: each row's weighted point and
+    /// weight become a control point and weight of the curve in `u`. Dividing
+    /// within each row first and then combining unweighted, as this once did,
+    /// is right only when the weights do not vary along `u`, and puts a
+    /// rational patch curved in `u` (an arc swept along `v`) off its surface.
     pub fn evaluate(&self, u: S, v: S) -> Vec3<S> {
-        let column: Vec<Vec3<S>> = (0..self.count_u).map(|i| self.row(i).evaluate(v)).collect();
-        // Weights have already been applied within each row, so the curve
-        // through the results is non-rational.
+        let mut control_points = Vec::with_capacity(self.count_u);
+        let mut weights = Vec::with_capacity(self.count_u);
+        for i in 0..self.count_u {
+            let (point, w) = self.row(i).evaluate_homogeneous(v);
+            if w.value().abs() > 0.0 {
+                control_points.push(point / w);
+                weights.push(w);
+            } else {
+                // A zero weight has no projective point; keep the row's
+                // weighted point unweighted rather than divide by zero.
+                control_points.push(point);
+                weights.push(S::ONE);
+            }
+        }
         let spine = NurbsCurve {
             degree: self.degree_u,
-            weights: vec![S::ONE; column.len()],
-            control_points: column,
+            weights,
+            control_points,
             knots: self.knots_u.clone(),
         };
         spine.evaluate(u)
@@ -492,6 +515,69 @@ mod tests {
                 "t = {t} gave radius {}",
                 p.length()
             );
+        }
+    }
+
+    /// A quarter cylinder of radius 1 and height 1, its arc along `u` when
+    /// `arc_in_u`, along `v` otherwise.
+    fn quarter_cylinder(arc_in_u: bool) -> NurbsSurface<f64> {
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = [(1.0, 0.0, 1.0), (1.0, 1.0, w), (0.0, 1.0, 1.0)];
+        let mut control_points = Vec::new();
+        let mut weights = Vec::new();
+        if arc_in_u {
+            for &(x, y, wt) in &arc {
+                for z in [0.0, 1.0] {
+                    control_points.push(Vec3::new(x, y, z));
+                    weights.push(wt);
+                }
+            }
+        } else {
+            for z in [0.0, 1.0] {
+                for &(x, y, wt) in &arc {
+                    control_points.push(Vec3::new(x, y, z));
+                    weights.push(wt);
+                }
+            }
+        }
+        let quadratic = KnotVector::new(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+        let linear = KnotVector::new(vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let (degree_u, degree_v, count_u, count_v, knots_u, knots_v) = if arc_in_u {
+            (2, 1, 3, 2, quadratic, linear)
+        } else {
+            (1, 2, 2, 3, linear, quadratic)
+        };
+        let surface = NurbsSurface {
+            degree_u,
+            degree_v,
+            control_points,
+            weights,
+            count_u,
+            count_v,
+            knots_u,
+            knots_v,
+        };
+        surface.validate().unwrap();
+        surface
+    }
+
+    #[test]
+    fn a_rational_surface_is_exact_whichever_way_its_weights_vary() {
+        // Weights varying along `u` once evaluated wrongly: each `v` row was
+        // divided by its own weight before the rows were combined unweighted.
+        for arc_in_u in [true, false] {
+            let s = quarter_cylinder(arc_in_u);
+            for i in 0..=8 {
+                for j in 0..=8 {
+                    let (a, b) = (i as f64 / 8.0, j as f64 / 8.0);
+                    let p = s.evaluate(a, b);
+                    let r = (p.x() * p.x() + p.y() * p.y()).sqrt();
+                    assert!(
+                        (r - 1.0).abs() < 1e-12,
+                        "arc_in_u {arc_in_u}: ({a}, {b}) gave radius {r}"
+                    );
+                }
+            }
         }
     }
 
