@@ -7,7 +7,9 @@
 //! Apache-2.0 only; see `NOTICE`.
 //!
 //! Not every format is a B-rep: [`usd`] reads the binary USD crate format and
-//! USDZ packages into meshes, a node hierarchy and materials.
+//! USDZ packages into meshes, a node hierarchy and materials, and [`pvz`] reads
+//! Creo View packages into a product tree of nodes carrying the exact B-rep or
+//! the display mesh of each part.
 //!
 //! Formats move here one at a time; until a format's port reads the
 //! reference files at least as well as cadmpeg, `iron-formats` keeps using
@@ -18,5 +20,6 @@
 pub mod acis;
 pub mod common;
 pub mod iges;
+pub mod pvz;
 pub mod sat;
 pub mod usd;
