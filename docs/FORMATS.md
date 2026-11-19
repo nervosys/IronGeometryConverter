@@ -37,7 +37,8 @@ traps are.
 | PTC Creo (`.prt`) | yes | — | mm | yes | display meshes where exact geometry is not decoded |
 | Inventor (`.ipt` `.iam`) | yes | — | mm | yes | exact solids, meshed on read |
 | Fusion 360 (`.f3d` `.f3z`) | yes | — | mm | yes | exact solids, meshed on read |
-| FreeCAD (`.FCStd`) | yes | — | mm | yes | exact solids, meshed on read |
+| OpenCascade BREP (`.brep` `.brp`) | yes | — | mm | — | exact solids |
+| FreeCAD (`.FCStd`) | yes | — | mm | yes | exact solids, placed and coloured |
 | Creo View (`.pvz`) | yes | — | mm | yes | scene with display meshes |
 | USD binary (`.usdc` `.usdz`) | yes | — | `metersPerUnit` | yes | meshes, Xform hierarchy, preview-surface materials, face subsets |
 
@@ -445,10 +446,39 @@ not. Until real files have been through it, a file the port refuses is offered
 to cadmpeg when the `native-cad` feature is on, and the provenance says so.
 Read only.
 
+### OpenCascade BREP and FreeCAD
+
+Read by `iron-cad`'s own port of cadmpeg 0.6.12's FreeCAD decoder
+(Apache-2.0), always built in.
+
+**BREP** (`.brep`, `.brp`; recognised by its `CASCADE Topology` banner): text
+V1–V3 and binary V1–V4. Planes, cylinders, cones, spheres, tori,
+Bezier/B-spline surfaces (rational and periodic), trimmed surfaces, offsets of
+analytic surfaces, extrusions and revolutions (analytic where they are, exact
+NURBS otherwise); lines, circles, ellipses, parabolas, Bezier/B-spline and
+trimmed curves (hyperbolas and offset curves as polylines). Orientations and
+locations compose down the compound/solid/shell/face/wire/edge tree; closed
+shells are made outward, voids kept. Parameter curves and stored
+triangulations are not read. OpenCascade stores no unit, so millimetres are
+assumed and said. F3D's `cheese.brep` matches the STEP reader's area and
+volume exactly; cadmpeg refused it, and every real binary BREP, over OCCT's
+9-byte root record.
+
+**FreeCAD** (`.FCStd`): each visible object's shape, placed by its containers
+(App::Part, Assembly, groups, link groups) and `App::Link`s, coloured from
+`ShapeAppearance`, `DiffuseColor` (per face where it lists one per face) or
+`ShapeColor`, as linear materials. PartDesign body members and tool shapes are
+hidden. Sketches, drawings, feature trees, transparency, link arrays and links
+to other documents are not read, and are counted in an
+`import_freecad_skipped` record. No real FCStd files were to hand, so the port
+is checked on hand-built packages; until real files have been through it, one
+the port refuses is offered to cadmpeg when `native-cad` is on, and the
+provenance says so.
+
 ### Native CAD formats
 
 Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
-Fusion 360, FreeCAD and Creo View are read through
+Fusion 360 and Creo View are read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
 `native-cad` feature of `iron-formats`. Most of these formats are proprietary
 and undocumented; cadmpeg decodes them under clean-room rules, from legally
@@ -481,7 +511,7 @@ read as that format, with a provenance record saying so. IGES, Rhino, ACIS
 binary and USD crate files are recognised from their first bytes alone.
 
 **Support varies by format**, because the decoders are at different stages.
-At 0.6.12, cadmpeg rates Fusion 360 and FreeCAD L5;
+At 0.6.12, cadmpeg rates Fusion 360 L5;
 CATIA, Inventor, SolidWorks and Creo View L3; Rhino L2; NX and
 Creo L1. A file that opens but yields nothing meshable is refused with an error
 naming the format and level reached, rather than returned empty. STEP itself

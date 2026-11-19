@@ -55,6 +55,9 @@ pub enum Format {
     Igx,
     /// IGES 5.x, the fixed-column neutral format older CAD exchange runs on.
     Iges,
+    /// OpenCascade's own B-rep (`.brep`, `.brp`), text or binary: what
+    /// FreeCAD stores its shapes in.
+    OcctBrep,
     /// ACIS solids: `.sat`/`.sab` and the `.smt`/`.smb` files Fusion and
     /// Inventor embed.
     Sat,
@@ -138,6 +141,7 @@ impl Format {
         Format::Usda,
         Format::Igx,
         Format::Iges,
+        Format::OcctBrep,
         Format::Sat,
         Format::FreeCad,
         Format::Rhino,
@@ -178,6 +182,7 @@ impl Format {
             Self::Usda => "usda",
             Self::Igx => "igx",
             Self::Iges => "iges",
+            Self::OcctBrep => "brep",
             Self::Sat => "sat",
             Self::FreeCad => "fcstd",
             Self::Rhino => "rhino",
@@ -216,6 +221,7 @@ impl Format {
                 "usdz" => Some(Self::UsdBinary),
                 "stp" => Some(Self::Step),
                 "igs" => Some(Self::Iges),
+                "brp" | "occt" | "opencascade" => Some(Self::OcctBrep),
                 "acis" | "sab" | "smt" | "smb" => Some(Self::Sat),
                 "freecad" => Some(Self::FreeCad),
                 "3dm" => Some(Self::Rhino),
@@ -246,6 +252,7 @@ impl Format {
             Self::Usda => "usda",
             Self::Igx => "igx",
             Self::Iges => "igs",
+            Self::OcctBrep => "brep",
             Self::Sat => "sat",
             Self::FreeCad => "FCStd",
             Self::Rhino => "3dm",
@@ -287,6 +294,7 @@ impl Format {
             "usdc" | "usdz" => &[Format::UsdBinary],
             "igx" => &[Format::Igx],
             "iges" | "igs" => &[Format::Iges],
+            "brep" | "brp" => &[Format::OcctBrep],
             "sat" | "sab" | "smt" | "smb" => &[Format::Sat],
             "fcstd" => &[Format::FreeCad],
             "3dm" => &[Format::Rhino],
@@ -335,8 +343,7 @@ impl Format {
     pub fn is_native_cad(self) -> bool {
         matches!(
             self,
-            Self::FreeCad
-                | Self::Rhino
+            Self::Rhino
                 | Self::SolidWorks
                 | Self::Fusion360
                 | Self::Inventor
@@ -354,7 +361,9 @@ impl Format {
             self,
             Self::ThreeMf
                 | Self::Iges
+                | Self::OcctBrep
                 | Self::Sat
+                | Self::FreeCad
                 | Self::UsdBinary
                 | Self::Splat
                 | Self::Spz
@@ -392,6 +401,7 @@ impl Format {
             Self::Dxf => Carries::CurvesAndFacets,
             Self::Step
             | Self::Iges
+            | Self::OcctBrep
             | Self::Sat
             | Self::FreeCad
             | Self::Rhino
@@ -573,6 +583,14 @@ fn detect_from_content(head: &[u8], candidates: &[Format]) -> Option<Detection> 
     }
     if head.starts_with(b"ACIS BinaryFile") {
         return certain(Format::Sat, "starts with the ACIS binary header");
+    }
+    // Text BREP opens `DBRep_DrawableShape` then the CASCADE banner; the
+    // binary form and newer text open with the banner itself.
+    if head[..head.len().min(128)]
+        .windows(18)
+        .any(|w| w == b"CASCADE Topology V")
+    {
+        return certain(Format::OcctBrep, "an OpenCascade Topology banner");
     }
     if is_iges(head) {
         return certain(

@@ -36,7 +36,8 @@
 //! | ACIS (SAT/SAB) | yes | — | exact solids ([`sat`], the engine's own port) |
 //! | Rhino 3DM | yes | — | exact solids, meshed on read |
 //! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
-//! | Fusion 360, FreeCAD, Creo View | yes | — | solids or scenes, meshed on read |
+//! | OpenCascade BREP, FreeCAD | yes | — | exact solids ([`brep`], [`freecad`], the engine's own ports) |
+//! | Fusion 360, Creo View | yes | — | solids or scenes, meshed on read |
 //! | USDC / USDZ | yes | — | meshes, hierarchy, materials ([`usdc`], the engine's own port) |
 //!
 //! The last three rows are the [`cad`] module, read through
@@ -67,12 +68,14 @@
 //! # Ok::<(), iron_core::IronError>(())
 //! ```
 
+pub mod brep;
 #[cfg(feature = "native-cad")]
 pub mod cad;
 pub mod collada;
 pub mod dxf;
 pub mod fbx;
 pub mod format;
+pub mod freecad;
 pub mod gltf;
 pub mod iges;
 pub mod igx;
@@ -127,6 +130,8 @@ impl Registry {
         registry.register_importer(Arc::new(fbx::FbxImporter));
         registry.register_importer(Arc::new(iges::IgesImporter));
         registry.register_importer(Arc::new(sat::SatImporter));
+        registry.register_importer(Arc::new(brep::OcctBrepImporter));
+        registry.register_importer(Arc::new(freecad::FreeCadImporter));
         registry.register_importer(Arc::new(usdc::UsdBinaryImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {
