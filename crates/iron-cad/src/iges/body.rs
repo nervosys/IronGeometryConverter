@@ -28,6 +28,7 @@ use super::entity::Reader;
 use super::lex::{IgesFile, Tok};
 use super::topo::{Builder, FaceSpec};
 use super::xf::*;
+use crate::common::srgb_to_linear;
 use iron_core::{CoordinateFrame, EntityId, IronError, Location, Mat4, Result, Transform, Vec4};
 use iron_geom::scene::{GeometryRef, Material, Node};
 use iron_geom::{Brep, Document};
@@ -59,15 +60,6 @@ fn standard_colour(n: i64) -> Option<[f32; 3]> {
         8 => [1.0, 1.0, 1.0],
         _ => return None,
     })
-}
-
-/// sRGB to linear, the convention of the document's materials.
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 /// The materials made for IGES colours, one per distinct colour.
