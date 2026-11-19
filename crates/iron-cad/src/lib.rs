@@ -6,6 +6,9 @@
 //! rather than in a dependency (see `docs/PORTING.md`, phases 3 and 4). It is
 //! Apache-2.0 only; see `NOTICE`.
 //!
+//! Not every format is a B-rep: [`usd`] reads the binary USD crate format and
+//! USDZ packages into meshes, a node hierarchy and materials.
+//!
 //! Formats move here one at a time; until a format's port reads the
 //! reference files at least as well as cadmpeg, `iron-formats` keeps using
 //! cadmpeg for it.
@@ -16,3 +19,4 @@ pub mod acis;
 pub mod common;
 pub mod iges;
 pub mod sat;
+pub mod usd;
