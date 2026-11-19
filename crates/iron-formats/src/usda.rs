@@ -14,12 +14,23 @@
 //! `metersPerUnit` and `upAxis` — so a file is self-describing in exactly the
 //! way STL is not. Both are read and written here, which is what lets a
 //! millimetre CAD part land in an Isaac Sim stage at the correct physical size.
+//!
+//! `UsdPreviewSurface` materials, their texture connections and the bindings
+//! (`material:binding` on a mesh or an ancestor, `GeomSubset` per face) are read
+//! and written; see [`material`] for what is read and how it matches the binary
+//! reader.
 
 use crate::format::Format;
 use crate::registry::{ExportContext, Exporter, ImportContext, Importer};
 use iron_core::{Axis, CoordinateFrame, IronError, LengthUnit, Location, Result, Vec3};
-use iron_geom::{Document, GeometryRef, Mesh};
+use iron_geom::attribute::names;
+use iron_geom::{AttributeData, Document, Domain, GeometryRef, Mesh};
 use std::fmt::Write as _;
+
+mod material;
+#[cfg(test)]
+mod material_tests;
+mod write;
 
 fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b == b':' || b == b'.'
@@ -232,6 +243,8 @@ fn parse_ints(body: &str, field: &str, mesh: &str) -> Result<Vec<i64>> {
 struct Prim {
     kind: String,
     name: String,
+    /// Where the `def` keyword starts.
+    def_at: usize,
     start: usize,
     end: usize,
 }
@@ -299,6 +312,7 @@ fn prims(text: &str) -> Result<Vec<Prim>> {
                     out.push(Prim {
                         kind,
                         name,
+                        def_at: i,
                         start: j + 1,
                         end: usize::MAX,
                     });
@@ -413,6 +427,20 @@ impl Importer for UsdaImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
+        self.read_in(bytes, context, "")
+    }
+}
+
+impl UsdaImporter {
+    /// Reads a layer that lives in directory `dir` of a package (empty for a
+    /// lone file): texture paths are resolved against it, so they come out as
+    /// member names, as `iron_cad::usd` does for a crate in a package.
+    pub(crate) fn read_in(
+        &self,
+        bytes: &[u8],
+        context: &ImportContext,
+        dir: &str,
+    ) -> Result<Document<f64>> {
         let text = String::from_utf8_lossy(bytes);
         if !text.trim_start().starts_with("#usda") {
             return Err(IronError::parse(
@@ -454,11 +482,33 @@ impl Importer for UsdaImporter {
         };
         let mut document = Document::new(frame);
 
-        for prim in prims(&text)? {
+        let all = prims(&text)?;
+        let tree = material::Tree::new(&text, &all);
+        let mut materials = material::Materials::default();
+        // What each prim binds, inherited from its parents: `None` when no
+        // prim up the chain binds; `Some(None)` when the nearest binding names
+        // no prim, which ends the search all the same.
+        let mut bound: Vec<Option<Option<usize>>> = vec![None; all.len()];
+        let mut unread_subsets = 0usize;
+        for (index, prim) in all.iter().enumerate() {
+            let own_binding = if matches!(
+                prim.kind.as_str(),
+                "" | "Xform" | "Scope" | "SkelRoot" | "Mesh"
+            ) {
+                material::binding_target(&tree.own(index)).map(|target| tree.find(&target))
+            } else {
+                None
+            };
+            bound[index] = own_binding.or_else(|| tree.parent(index).and_then(|p| bound[p]));
             if prim.kind != "Mesh" {
+                // A group's own binding makes its material, as the crate
+                // reader does for the group's node.
+                if let Some(Some(target)) = own_binding {
+                    materials.resolve(&tree, &mut document, target, dir)?;
+                }
                 continue;
             }
-            let name = prim.name;
+            let name = prim.name.clone();
             let body = &text[prim.start..prim.end];
             let Some(points) = array_after(body, "points") else {
                 continue;
@@ -522,8 +572,58 @@ impl Importer for UsdaImporter {
                 Mesh::from_polygons(positions, indices, &counts)
             };
             mesh.name = name;
+
+            // Materials: the node's, from this prim or the nearest ancestor
+            // that binds one, and per face from `GeomSubset` children.
+            let node_material = match bound[index] {
+                Some(Some(target)) => Some(materials.resolve(&tree, &mut document, target, dir)?),
+                _ => None,
+            };
+            let faces = mesh.num_faces();
+            let mut per_face: Vec<i64> = Vec::new();
+            for &child in tree.children(index) {
+                if tree.prim(child).kind != "GeomSubset" {
+                    continue;
+                }
+                let own = tree.own(child);
+                if let Some(element) = own
+                    .iter()
+                    .find_map(|s| material::raw_text(s, "elementType"))
+                    && element != "face"
+                {
+                    unread_subsets += 1;
+                    continue;
+                }
+                let Some(target) = material::binding_target(&own).and_then(|t| tree.find(&t))
+                else {
+                    continue;
+                };
+                let material = materials.resolve(&tree, &mut document, target, dir)?;
+                if per_face.is_empty() {
+                    per_face = vec![-1; faces];
+                }
+                let subset_name = &tree.prim(child).name;
+                let listed = own.iter().find_map(|s| array_after(s, "indices"));
+                for face in parse_ints(listed.unwrap_or(""), "indices", subset_name)? {
+                    if let Some(slot) = usize::try_from(face).ok().and_then(|f| per_face.get_mut(f))
+                        && *slot < 0
+                    {
+                        *slot = material as i64;
+                    }
+                }
+            }
+            if per_face.iter().any(|m| *m >= 0) {
+                mesh.attributes
+                    .set(names::MATERIAL, Domain::Face, AttributeData::Int(per_face));
+            }
+
             mesh.validate()?;
             document.add_mesh_node(mesh, None)?;
+            if let Some(material) = node_material
+                && let Some(node) = document.scene.nodes.last_mut()
+            {
+                node.material = Some(document.materials[material].id);
+            }
         }
 
         if document.meshes.is_empty() {
@@ -545,11 +645,21 @@ impl Importer for UsdaImporter {
         document.record(
             "import_usda",
             format!(
-                "{} mesh prim(s); stage declares {} up and metersPerUnit {metres_per_unit}",
+                "{} mesh prim(s), {} material(s); stage declares {} up and metersPerUnit {metres_per_unit}",
                 document.meshes.len(),
+                document.materials.len(),
                 if up_z { "Z" } else { "Y" }
             ),
         );
+        let mut unread = materials.unread();
+        if unread_subsets > 0 {
+            unread.push(format!(
+                "{unread_subsets} geometry subset(s) that are not of faces"
+            ));
+        }
+        if !unread.is_empty() {
+            document.record("import_usda", format!("not read: {}", unread.join("; ")));
+        }
         Ok(document)
     }
 }
@@ -606,7 +716,17 @@ impl Exporter for UsdaExporter {
         let _ = writeln!(out, ")\n");
         let _ = writeln!(out, "def Xform \"World\"\n{{");
 
-        for (index, (geometry, matrix)) in converted.scene.flatten().iter().enumerate() {
+        let looks = write::write_materials(&mut out, &converted);
+
+        // `Scene::flatten`, with the material of the node that places each.
+        let mut placed = Vec::new();
+        for (node_index, node) in converted.scene.nodes.iter().enumerate() {
+            let world = converted.scene.world_transform(node_index);
+            for geometry in &node.geometry {
+                placed.push((*geometry, world, node.material));
+            }
+        }
+        for (index, (geometry, matrix, node_material)) in placed.iter().enumerate() {
             let GeometryRef::Mesh(id) = geometry else {
                 continue;
             };
@@ -646,6 +766,7 @@ impl Exporter for UsdaExporter {
             // rather than a subdivision cage. Without it USD renderers subdivide
             // it, and a CAD part arrives visibly rounded off at every edge.
             let _ = writeln!(out, "        uniform token subdivisionScheme = \"none\"");
+            write::write_bindings(&mut out, &looks, *node_material, &mesh);
             let _ = writeln!(out, "    }}");
         }
 
