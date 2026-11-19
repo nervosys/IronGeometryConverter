@@ -320,7 +320,7 @@ fn multiplicity(knots: &[f64], u: f64) -> usize {
 }
 
 /// The part of a spline over `f..l`, as a clamped spline.
-fn trim_nurbs(c: &NurbsCurve<f64>, f: f64, l: f64) -> Option<NurbsCurve<f64>> {
+pub(crate) fn trim_nurbs(c: &NurbsCurve<f64>, f: f64, l: f64) -> Option<NurbsCurve<f64>> {
     let deg = c.degree;
     let (d0, d1) = domain(c);
     let width = d1 - d0;

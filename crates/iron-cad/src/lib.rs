@@ -23,5 +23,6 @@ pub mod common;
 pub mod freecad;
 pub mod iges;
 pub mod pvz;
+pub mod rhino;
 pub mod sat;
 pub mod usd;
