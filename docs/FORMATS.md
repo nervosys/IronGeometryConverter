@@ -30,7 +30,7 @@ traps are.
 | FBX (`.fbx`, 7.x binary and ASCII) | yes | — | declared | yes | bind-pose meshes, the Model hierarchy, materials and textures |
 | IGES | yes | — | mm | yes | exact solids, meshed on read |
 | ACIS (`.sat` `.sab` `.smt` `.smb`) | yes | — | mm | yes | exact solids, meshed on read |
-| Rhino (`.3dm`) | yes | — | mm | yes | exact solids, meshed on read |
+| Rhino (`.3dm`) | yes | — | file's unit, as mm | yes | exact solids, meshes, block instances |
 | SolidWorks (`.sldprt`) | yes | — | mm | yes | exact solids, meshed on read |
 | CATIA V5 (`.CATPart`) | yes | — | mm | yes | exact solids, meshed on read |
 | Siemens NX (`.prt`) | yes | — | mm | yes | display meshes where exact geometry is not decoded |
@@ -492,9 +492,30 @@ cones on the right side of their apex, which cadmpeg does not. Until real files
 have been through it, one the port refuses is offered to cadmpeg when
 `native-cad` is on, and the provenance says so.
 
+### Rhino (3DM)
+
+Read by `iron-cad`'s own port of cadmpeg 0.6.12's openNURBS decoder
+(Apache-2.0), always built in: archive versions 2–5 and 50–90 (version 1 is
+refused). The file's unit is baked into millimetres (`CAD_MM`); a file with no
+unit keeps its values, unitless. B-rep objects become exact B-reps (planes,
+NURBS surfaces, and revolutions and sums recognised as cylinders, cones,
+spheres and tori where they are), with the object's cached render mesh used
+for a face that cannot be built, and said; extrusions become B-reps with their
+caps and holes; mesh objects (raw or compressed) become meshes with normals,
+UVs and vertex colours. Block instances are nodes placing one shared geometry.
+Colour comes by layer, object or material, as linear materials; hidden objects
+and layers stay as hidden nodes. Not read, and counted in the provenance: SubD,
+points and point clouds, loose curves, annotations, hatches, history, and the
+pre-2002 B-rep layout. No real Rhino files were to hand, so the port is checked
+on hand-built archives, where it matches cadmpeg on boxes in every archive
+version and also places instances and reads the extrusions, cylinders and
+spheres cadmpeg refuses. Until real files have been through it, one the port
+refuses is offered to cadmpeg when `native-cad` is on, and the provenance says
+so.
+
 ### Native CAD formats
 
-Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
+SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
 Fusion 360 is read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
 `native-cad` feature of `iron-formats`. Most of these formats are proprietary
@@ -529,7 +550,7 @@ binary and USD crate files are recognised from their first bytes alone.
 
 **Support varies by format**, because the decoders are at different stages.
 At 0.6.12, cadmpeg rates Fusion 360 L5;
-CATIA, Inventor and SolidWorks L3; Rhino L2; NX and
+CATIA, Inventor and SolidWorks L3; NX and
 Creo L1. A file that opens but yields nothing meshable is refused with an error
 naming the format and level reached, rather than returned empty. STEP itself
 stays with the engine's own reader, which keeps exact analytic surfaces in its

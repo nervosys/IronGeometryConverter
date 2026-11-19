@@ -343,8 +343,7 @@ impl Format {
     pub fn is_native_cad(self) -> bool {
         matches!(
             self,
-            Self::Rhino
-                | Self::SolidWorks
+            Self::SolidWorks
                 | Self::Fusion360
                 | Self::Inventor
                 | Self::NxPart
@@ -363,6 +362,7 @@ impl Format {
                 | Self::OcctBrep
                 | Self::Sat
                 | Self::FreeCad
+                | Self::Rhino
                 | Self::CreoView
                 | Self::UsdBinary
                 | Self::Splat

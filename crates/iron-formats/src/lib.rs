@@ -34,7 +34,7 @@
 //! | 3MF | yes | — | meshes, components, build transforms, units, base materials, colours |
 //! | IGES | yes | — | exact solids, meshed on read ([`iges`], the engine's own port) |
 //! | ACIS (SAT/SAB) | yes | — | exact solids ([`sat`], the engine's own port) |
-//! | Rhino 3DM | yes | — | exact solids, meshed on read |
+//! | Rhino 3DM | yes | — | exact solids, meshes, block instances ([`rhino`], the engine's own port) |
 //! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
 //! | OpenCascade BREP, FreeCAD | yes | — | exact solids ([`brep`], [`freecad`], the engine's own ports) |
 //! | Creo View | yes | — | product structure, exact solids or display meshes ([`creo_view`], the engine's own port) |
@@ -88,6 +88,7 @@ pub mod ply;
 pub mod points;
 pub mod postprocess;
 pub mod registry;
+pub mod rhino;
 pub mod sat;
 pub mod splat;
 pub mod spz;
@@ -136,6 +137,7 @@ impl Registry {
         registry.register_importer(Arc::new(brep::OcctBrepImporter));
         registry.register_importer(Arc::new(freecad::FreeCadImporter));
         registry.register_importer(Arc::new(creo_view::CreoViewImporter));
+        registry.register_importer(Arc::new(rhino::RhinoImporter));
         registry.register_importer(Arc::new(usdc::UsdBinaryImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {
