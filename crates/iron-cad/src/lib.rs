@@ -13,6 +13,8 @@
 #![forbid(unsafe_code)]
 
 pub mod acis;
+pub mod brep;
 pub mod common;
+pub mod freecad;
 pub mod iges;
 pub mod sat;
