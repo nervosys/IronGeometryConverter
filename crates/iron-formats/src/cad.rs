@@ -121,7 +121,6 @@ pub fn format_for_codec(id: &str) -> Option<Format> {
 
 /// Every format this module reads.
 pub const FORMATS: &[Format] = &[
-    Format::Sat,
     Format::FreeCad,
     Format::Rhino,
     Format::SolidWorks,

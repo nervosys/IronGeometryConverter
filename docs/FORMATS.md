@@ -407,9 +407,38 @@ Read by `iron-cad`, the engine's own port of cadmpeg 0.6.12's IGES decoder
 
 Metadata records `cad_format` = `iges` and the IGES version. Read only.
 
+### ACIS (SAT, SAB)
+
+Read by `iron-cad`, the engine's own port of cadmpeg 0.6.12's ACIS decoder
+(`cadmpeg-asm` and `cadmpeg-codec-sat`; Apache-2.0), always built in. Text
+(`.sat`, `.smt`) and binary (`.sab`, `.smb`) streams, ACIS and ASM branches,
+legacy (below 700), 700+ and extended save formats. The exact B-rep goes into
+`document.breps`, in millimetres from the header's scale.
+
+- Topology: bodies, lumps, shells and subshells, faces, loops, coedges, edges,
+  vertices, including the tolerant forms. Face and coedge senses are honoured;
+  a closed shell with negative volume is turned over (or, beside an outer
+  shell, kept as a void).
+- Surfaces: planes, cones and cylinders (elliptic ones as exact NURBS),
+  spheres, tori, and splines through their stored B-spline. Curves: lines,
+  ellipses and circles, intcurves through their stored B-spline.
+- Body transforms (rotation, reflection, uniform scale, translation); colour
+  attributes (`rgb_color`, Autodesk true colour, `entatt_color`) as linear
+  materials, face before body.
+- Not read, and counted in an `import_sat_skipped` record: wires, pcurves,
+  other attributes, procedural splines with no stored approximation, and
+  sheared or unevenly scaled bodies. Compressed streams, unknown save formats
+  and streams with no terminator are refused.
+
+No real ACIS files were available, so the port is checked against hand-written
+streams, where it reads everything cadmpeg reads and is exact where cadmpeg is
+not. Until real files have been through it, a file the port refuses is offered
+to cadmpeg when the `native-cad` feature is on, and the provenance says so.
+Read only.
+
 ### Native CAD formats
 
-ACIS, Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
+Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
 Fusion 360, FreeCAD, Creo View and binary USD are read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
 `native-cad` feature of `iron-formats`. Most of these formats are proprietary
@@ -444,7 +473,7 @@ binary and USD crate files are recognised from their first bytes alone.
 
 **Support varies by format**, because the decoders are at different stages.
 At 0.6.12, cadmpeg rates Fusion 360 and FreeCAD L5;
-CATIA, Inventor, SolidWorks, Creo View and ACIS L3; Rhino and USD L2; NX and
+CATIA, Inventor, SolidWorks and Creo View L3; Rhino and USD L2; NX and
 Creo L1. A file that opens but yields nothing meshable is refused with an error
 naming the format and level reached, rather than returned empty. STEP itself
 stays with the engine's own reader, which keeps exact analytic surfaces in its

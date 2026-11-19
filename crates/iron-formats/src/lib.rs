@@ -33,7 +33,8 @@
 //! | IGX | yes | yes | everything, tiled and streamable |
 //! | 3MF | yes | — | meshes, components, build transforms, units, base materials, colours |
 //! | IGES | yes | — | exact solids, meshed on read ([`iges`], the engine's own port) |
-//! | ACIS (SAT/SAB), Rhino 3DM | yes | — | exact solids, meshed on read |
+//! | ACIS (SAT/SAB) | yes | — | exact solids ([`sat`], the engine's own port) |
+//! | Rhino 3DM | yes | — | exact solids, meshed on read |
 //! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
 //! | Fusion 360, FreeCAD, Creo View, USDC/USDZ | yes | — | solids or scenes, meshed on read |
 //!
@@ -80,6 +81,7 @@ pub mod ply;
 pub mod points;
 pub mod postprocess;
 pub mod registry;
+pub mod sat;
 pub mod splat;
 pub mod spz;
 pub mod step;
@@ -122,6 +124,7 @@ impl Registry {
         registry.register_importer(Arc::new(three_ds::ThreeDsImporter));
         registry.register_importer(Arc::new(fbx::FbxImporter));
         registry.register_importer(Arc::new(iges::IgesImporter));
+        registry.register_importer(Arc::new(sat::SatImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {
             registry.register_importer(Arc::new(cad::CadImporter::new(format)));
