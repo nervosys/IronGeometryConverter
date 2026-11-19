@@ -37,7 +37,8 @@
 //! | Rhino 3DM | yes | — | exact solids, meshed on read |
 //! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
 //! | OpenCascade BREP, FreeCAD | yes | — | exact solids ([`brep`], [`freecad`], the engine's own ports) |
-//! | Fusion 360, Creo View | yes | — | solids or scenes, meshed on read |
+//! | Creo View | yes | — | product structure, exact solids or display meshes ([`creo_view`], the engine's own port) |
+//! | Fusion 360 | yes | — | solids, meshed on read |
 //! | USDC / USDZ | yes | — | meshes, hierarchy, materials ([`usdc`], the engine's own port) |
 //!
 //! The last three rows are the [`cad`] module, read through
@@ -72,7 +73,9 @@ pub mod brep;
 #[cfg(feature = "native-cad")]
 pub mod cad;
 pub mod collada;
+pub mod creo_view;
 pub mod dxf;
+mod fallback;
 pub mod fbx;
 pub mod format;
 pub mod freecad;
@@ -132,6 +135,7 @@ impl Registry {
         registry.register_importer(Arc::new(sat::SatImporter));
         registry.register_importer(Arc::new(brep::OcctBrepImporter));
         registry.register_importer(Arc::new(freecad::FreeCadImporter));
+        registry.register_importer(Arc::new(creo_view::CreoViewImporter));
         registry.register_importer(Arc::new(usdc::UsdBinaryImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {

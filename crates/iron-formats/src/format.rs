@@ -350,7 +350,6 @@ impl Format {
                 | Self::NxPart
                 | Self::CreoPart
                 | Self::CatiaPart
-                | Self::CreoView
         )
     }
 
@@ -364,6 +363,7 @@ impl Format {
                 | Self::OcctBrep
                 | Self::Sat
                 | Self::FreeCad
+                | Self::CreoView
                 | Self::UsdBinary
                 | Self::Splat
                 | Self::Spz

@@ -9,6 +9,7 @@
 //! files were to hand), so while the `native-cad` feature is on, a file the
 //! port refuses is offered to cadmpeg's decoder, and the provenance says so.
 
+use crate::fallback::port_or_cadmpeg;
 use crate::format::Format;
 use crate::registry::{ImportContext, Importer};
 use iron_core::Result;
@@ -23,40 +24,7 @@ impl Importer for FreeCadImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
-        let refused = match iron_cad::freecad::read(bytes, &context.object_name()) {
-            Ok(document) => return Ok(document),
-            Err(e) => e,
-        };
-        fallback(bytes, context, refused)
+        let port = iron_cad::freecad::read(bytes, &context.object_name());
+        port_or_cadmpeg(Format::FreeCad, "import_freecad", bytes, context, port)
     }
-}
-
-#[cfg(feature = "native-cad")]
-fn fallback(
-    bytes: &[u8],
-    context: &ImportContext,
-    refused: iron_core::IronError,
-) -> Result<Document<f64>> {
-    match crate::cad::CadImporter::new(Format::FreeCad).read(bytes, context) {
-        Ok(mut document) => {
-            document.record(
-                "import_freecad",
-                format!(
-                    "the engine's FreeCAD reader refused the file ({refused}); read by cadmpeg"
-                ),
-            );
-            Ok(document)
-        }
-        // The port's reason is the one to report: it is the reader of record.
-        Err(_) => Err(refused),
-    }
-}
-
-#[cfg(not(feature = "native-cad"))]
-fn fallback(
-    _bytes: &[u8],
-    _context: &ImportContext,
-    refused: iron_core::IronError,
-) -> Result<Document<f64>> {
-    Err(refused)
 }

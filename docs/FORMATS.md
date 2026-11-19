@@ -39,7 +39,7 @@ traps are.
 | Fusion 360 (`.f3d` `.f3z`) | yes | — | mm | yes | exact solids, meshed on read |
 | OpenCascade BREP (`.brep` `.brp`) | yes | — | mm | — | exact solids |
 | FreeCAD (`.FCStd`) | yes | — | mm | yes | exact solids, placed and coloured |
-| Creo View (`.pvz`) | yes | — | mm | yes | scene with display meshes |
+| Creo View (`.pvz`) | yes | — | mm | yes | product structure, exact solids or display meshes |
 | USD binary (`.usdc` `.usdz`) | yes | — | `metersPerUnit` | yes | meshes, Xform hierarchy, preview-surface materials, face subsets |
 
 `iron formats` prints this from the live registry, so it is never out of date.
@@ -475,10 +475,27 @@ is checked on hand-built packages; until real files have been through it, one
 the port refuses is offered to cadmpeg when `native-cad` is on, and the
 provenance says so.
 
+### Creo View (PVZ)
+
+Read by `iron-cad`'s own port of cadmpeg 0.6.12's Creo View decoder
+(Apache-2.0), always built in. A `.pvz` package's structure (binary PVS
+0301–0305, or XML) becomes scene nodes with their placements (metres into
+millimetres) and property metadata. Each part brings its exact B-rep where the
+package stores one (planes, cylinders, cones, spheres, tori and NURBS; lines,
+circles and NURBS edges; closed shells as solids, open ones as sheets) and its
+`.ol` display mesh otherwise. Appearances become linear materials: one shared
+appearance as the node's colour, differing ones per face. Not read: texture
+coordinates, patch groups, illustrations and palettes; edge polylines are only
+counted. No real Creo View files were to hand, so the port is checked on
+cadmpeg's own test packages, where it reads everything cadmpeg reads and puts
+cones on the right side of their apex, which cadmpeg does not. Until real files
+have been through it, one the port refuses is offered to cadmpeg when
+`native-cad` is on, and the provenance says so.
+
 ### Native CAD formats
 
 Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
-Fusion 360 and Creo View are read through
+Fusion 360 is read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
 `native-cad` feature of `iron-formats`. Most of these formats are proprietary
 and undocumented; cadmpeg decodes them under clean-room rules, from legally
@@ -512,7 +529,7 @@ binary and USD crate files are recognised from their first bytes alone.
 
 **Support varies by format**, because the decoders are at different stages.
 At 0.6.12, cadmpeg rates Fusion 360 L5;
-CATIA, Inventor, SolidWorks and Creo View L3; Rhino L2; NX and
+CATIA, Inventor and SolidWorks L3; Rhino L2; NX and
 Creo L1. A file that opens but yields nothing meshable is refused with an error
 naming the format and level reached, rather than returned empty. STEP itself
 stays with the engine's own reader, which keeps exact analytic surfaces in its
