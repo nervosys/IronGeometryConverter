@@ -130,7 +130,6 @@ pub const FORMATS: &[Format] = &[
     Format::CreoPart,
     Format::CatiaPart,
     Format::CreoView,
-    Format::UsdBinary,
 ];
 
 /// Identify a CAD file from its contents alone, when nothing else could.

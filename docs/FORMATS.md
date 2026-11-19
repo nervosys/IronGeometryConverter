@@ -39,7 +39,7 @@ traps are.
 | Fusion 360 (`.f3d` `.f3z`) | yes | — | mm | yes | exact solids, meshed on read |
 | FreeCAD (`.FCStd`) | yes | — | mm | yes | exact solids, meshed on read |
 | Creo View (`.pvz`) | yes | — | mm | yes | scene with display meshes |
-| USD binary (`.usdc` `.usdz`) | yes | — | mm | yes | scene |
+| USD binary (`.usdc` `.usdz`) | yes | — | `metersPerUnit` | yes | meshes, Xform hierarchy, preview-surface materials, face subsets |
 
 `iron formats` prints this from the live registry, so it is never out of date.
 
@@ -193,8 +193,17 @@ written.
 Exported meshes carry `subdivisionScheme = "none"`. Without it USD renderers
 subdivide them, and a CAD part arrives visibly rounded off at every edge.
 
-Binary `.usdc` and packaged `.usdz` are read, not written, through cadmpeg;
-see [native CAD formats](#native-cad-formats). Writing them is not implemented:
+Binary `.usdc` (and `.usd` files that are binary) and packaged `.usdz` are
+read by `iron-cad`'s own port of cadmpeg 0.6.12's USD decoder (Apache-2.0),
+always built in: crate versions 0.0.1 to 0.9.0, with USD's LZ4 framing and
+integer compression. The document is the one the USDA reader gives for the same
+stage, in the stage's own `metersPerUnit` and `upAxis`: meshes with normals,
+`st` and display colours, the Xform hierarchy (first time sample of animated
+ops), `UsdPreviewSurface` materials and `GeomSubset` face bindings. A package
+whose root layer is text goes to the USDA reader. Not read, and listed in the
+provenance: skeletons and skinning (bind pose is read), animation beyond the
+first sample, lights, cameras, and references, payloads and sublayers to other
+files. Writing the binary forms is not implemented:
 the crate format is versioned and compressed, and an approximation would
 produce files that appear to work and then fail inside the runtime.
 
@@ -439,7 +448,7 @@ Read only.
 ### Native CAD formats
 
 Rhino, SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
-Fusion 360, FreeCAD, Creo View and binary USD are read through
+Fusion 360, FreeCAD and Creo View are read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
 `native-cad` feature of `iron-formats`. Most of these formats are proprietary
 and undocumented; cadmpeg decodes them under clean-room rules, from legally
@@ -473,7 +482,7 @@ binary and USD crate files are recognised from their first bytes alone.
 
 **Support varies by format**, because the decoders are at different stages.
 At 0.6.12, cadmpeg rates Fusion 360 and FreeCAD L5;
-CATIA, Inventor, SolidWorks and Creo View L3; Rhino and USD L2; NX and
+CATIA, Inventor, SolidWorks and Creo View L3; Rhino L2; NX and
 Creo L1. A file that opens but yields nothing meshable is refused with an error
 naming the format and level reached, rather than returned empty. STEP itself
 stays with the engine's own reader, which keeps exact analytic surfaces in its

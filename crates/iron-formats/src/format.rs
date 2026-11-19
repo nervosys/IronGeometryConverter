@@ -344,7 +344,6 @@ impl Format {
                 | Self::CreoPart
                 | Self::CatiaPart
                 | Self::CreoView
-                | Self::UsdBinary
         )
     }
 
@@ -356,6 +355,7 @@ impl Format {
             Self::ThreeMf
                 | Self::Iges
                 | Self::Sat
+                | Self::UsdBinary
                 | Self::Splat
                 | Self::Spz
                 | Self::VtkLegacy

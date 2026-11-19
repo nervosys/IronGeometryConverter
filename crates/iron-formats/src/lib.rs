@@ -36,7 +36,8 @@
 //! | ACIS (SAT/SAB) | yes | — | exact solids ([`sat`], the engine's own port) |
 //! | Rhino 3DM | yes | — | exact solids, meshed on read |
 //! | SolidWorks, CATIA V5, NX, Creo, Inventor | yes | — | exact solids, meshed on read |
-//! | Fusion 360, FreeCAD, Creo View, USDC/USDZ | yes | — | solids or scenes, meshed on read |
+//! | Fusion 360, FreeCAD, Creo View | yes | — | solids or scenes, meshed on read |
+//! | USDC / USDZ | yes | — | meshes, hierarchy, materials ([`usdc`], the engine's own port) |
 //!
 //! The last three rows are the [`cad`] module, read through
 //! [cadmpeg](https://github.com/cadmpeg/cadmpeg) under the default
@@ -89,6 +90,7 @@ pub mod stl;
 pub mod three_ds;
 pub mod threemf;
 pub mod usda;
+pub mod usdc;
 pub mod vtk;
 
 pub use format::{Carries, Confidence, Detection, Format, detect, detect_path};
@@ -125,6 +127,7 @@ impl Registry {
         registry.register_importer(Arc::new(fbx::FbxImporter));
         registry.register_importer(Arc::new(iges::IgesImporter));
         registry.register_importer(Arc::new(sat::SatImporter));
+        registry.register_importer(Arc::new(usdc::UsdBinaryImporter));
         #[cfg(feature = "native-cad")]
         for &format in cad::FORMATS {
             registry.register_importer(Arc::new(cad::CadImporter::new(format)));
