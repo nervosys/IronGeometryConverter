@@ -325,7 +325,7 @@ pub fn parse_embedded_reference(reference: &str) -> Option<usize> {
     reference.strip_prefix("embedded:")?.parse().ok()
 }
 
-fn sniff_mime(bytes: &[u8]) -> &'static str {
+pub(crate) fn sniff_mime(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(b"\x89PNG") {
         "image/png"
     } else if bytes.starts_with(&[0xFF, 0xD8]) {

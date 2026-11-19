@@ -15,7 +15,7 @@ traps are.
 | OFF | yes | yes | — | — | n-gons |
 | glTF | yes | yes | metres | yes | scene graph, instancing, PBR |
 | GLB | yes | yes | metres | yes | scene graph, instancing, PBR |
-| USDA | yes | yes | declared | yes | stage units, up-axis, mesh prims |
+| USDA | yes | yes | declared | yes | stage units, up-axis, mesh prims, preview-surface materials, face subsets |
 | STEP | yes | faceted | declared | yes | exact surfaces, B-rep topology, assembly placements |
 | DXF | yes | yes | `$INSUNITS` | — | 3-D faces, polylines, face colours |
 | XYZ | yes | yes | — | — | points, inferred columns |
@@ -40,7 +40,7 @@ traps are.
 | OpenCascade BREP (`.brep` `.brp`) | yes | — | mm | — | exact solids |
 | FreeCAD (`.FCStd`) | yes | — | mm | yes | exact solids, placed and coloured |
 | Creo View (`.pvz`) | yes | — | mm | yes | scene with display meshes |
-| USD binary (`.usdc` `.usdz`) | yes | — | `metersPerUnit` | yes | meshes, Xform hierarchy, preview-surface materials, face subsets |
+| USD binary (`.usdc` `.usdz`) | yes | — | `metersPerUnit` | yes | meshes, Xform hierarchy, preview-surface materials, face subsets, package textures as embedded images |
 
 `iron formats` prints this from the live registry, so it is never out of date.
 
@@ -194,6 +194,28 @@ written.
 Exported meshes carry `subdivisionScheme = "none"`. Without it USD renderers
 subdivide them, and a CAD part arrives visibly rounded off at every edge.
 
+Materials are read as the binary reader reads them, so the two give equal
+materials for the same stage. A `Material` whose `outputs:surface` reaches a
+`UsdPreviewSurface` shader becomes a document material: `diffuseColor`,
+`opacity`, `metallic`, `roughness`, `emissiveColor` and `ior` as linear values
+(USD stores them linear), and each input that connects to a `UsdUVTexture`
+(through the interface inputs of materials and node graphs) as a texture slot
+named by its file: `base_color`, `opacity`, `metallic`, `roughness`, `emissive`,
+`normal`, `occlusion`, with one image driving both metallic and roughness
+stored as `metallic_roughness`. A texture's `inputs:scale` is the factor, and an
+`opacityThreshold` makes the material a `MASK`. A mesh takes the material of the
+nearest `rel material:binding` on itself or an ancestor as its node's material;
+`GeomSubset` children of faces with a binding become the per-face
+`names::MATERIAL` attribute (indices into the document's materials, -1 for the
+node's). Materials are made where they are used, so one nothing binds is not
+read. Surfaces that are not `UsdPreviewSurface` and shader nodes other than
+`UsdUVTexture` are counted in the provenance. Texture paths stay as the layer
+states them, except in a package (below). The writer writes materials back:
+a `UsdPreviewSurface` per material with its constants and texture files, the
+mesh's binding and one `GeomSubset` per material of a per-face binding. A
+texture that is an `embedded:<n>` reference has no file to name and is not
+written.
+
 Binary `.usdc` (and `.usd` files that are binary) and packaged `.usdz` are
 read by `iron-cad`'s own port of cadmpeg 0.6.12's USD decoder (Apache-2.0),
 always built in: crate versions 0.0.1 to 0.9.0, with USD's LZ4 framing and
@@ -207,6 +229,15 @@ first sample, lights, cameras, and references, payloads and sublayers to other
 files. Writing the binary forms is not implemented:
 the crate format is versioned and compressed, and an approximation would
 produce files that appear to work and then fail inside the runtime.
+
+In a package, a texture path that names a member of the zip, resolved against
+the root layer's directory with `./` and `..` folded, is carried as an embedded
+image, as glTF's are: the material reads `embedded:<n>` and
+`UsdBinaryImporter::read_with_images` returns the member's still-encoded bytes
+as entry `n` (with a mime type from the bytes' signature), for a crate root and
+a text root alike. A path with no member keeps its path and the provenance says
+so; every member read is size-limited. `Importer::read` returns the same
+document without the bytes.
 
 ### STEP
 
