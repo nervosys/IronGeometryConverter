@@ -404,8 +404,24 @@ impl Walk<'_> {
                     // Every shell is inside out: turn each over.
                     let faces = c.brep.shells[*s as usize].faces.clone();
                     for f in faces {
-                        let face = &mut c.brep.faces[f as usize];
+                        let Some(face) = c.brep.faces.get_mut(f as usize) else {
+                            continue;
+                        };
                         face.reversed = !face.reversed;
+                        // Oriented loops keep the face on their left seen from
+                        // outside, so turning the face over turns them too
+                        // (the synthetic sphere and torus patches are oriented).
+                        if !face.loops_oriented {
+                            continue;
+                        }
+                        for l in face.loops.clone() {
+                            if let Some(l) = c.brep.loops.get_mut(l as usize) {
+                                l.edges.reverse();
+                                for u in &mut l.edges {
+                                    u.reversed = !u.reversed;
+                                }
+                            }
+                        }
                     }
                     self.note("a closed shell had negative volume and was turned inside out");
                 }
