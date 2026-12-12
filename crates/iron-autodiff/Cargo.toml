@@ -7,10 +7,3 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 description = "Reverse- and forward-mode automatic differentiation for IronGeometryConverter"
-
-[dependencies]
-serde = { workspace = true, optional = true }
-
-[features]
-default = ["serde"]
-serde = ["dep:serde"]

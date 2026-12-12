@@ -23,7 +23,6 @@ rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nervosys/IronGeometryConverter"
 authors = ["Nervosys"]
-description = "IronGeometryConverter: an agentic-first, fully differentiable 3D geometry storage and processing engine"
 
 [workspace.dependencies]
 iron-autodiff = { path = "crates/iron-autodiff", version = "0.1.0" }

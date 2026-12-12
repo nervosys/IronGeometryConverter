@@ -315,8 +315,8 @@ impl Exporter for StlBinaryExporter {
         for t in &triangles {
             let n = facet_normal(t);
             for v in [n, t[0], t[1], t[2]] {
-                for axis in 0..3 {
-                    out.extend_from_slice(&(v.c[axis] as f32).to_le_bytes());
+                for c in &v.c {
+                    out.extend_from_slice(&(*c as f32).to_le_bytes());
                 }
             }
             // Attribute byte count, unused.
