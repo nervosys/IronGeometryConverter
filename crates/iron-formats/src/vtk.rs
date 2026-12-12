@@ -63,6 +63,25 @@ impl VtkImporter {
             format: Format::VtkUnstructured,
         }
     }
+
+    /// Read the document while giving a caller access to the original cells and arrays.
+    ///
+    /// The grid has validated point indices and array lengths. The document still
+    /// carries the extracted boundary, as in the regular importer.
+    pub fn read_with_grid<T>(
+        &self,
+        bytes: &[u8],
+        context: &ImportContext,
+        extract: impl FnOnce(VtkGrid<'_>) -> T,
+    ) -> Result<(Document<f64>, T)> {
+        let mut piece = match self.format {
+            Format::VtkLegacy => legacy::parse(bytes)?,
+            _ => xmlfmt::parse(bytes)?,
+        };
+        piece.finish()?;
+        let result = extract(VtkGrid(&piece));
+        Ok((build(piece, context)?, result))
+    }
 }
 
 impl Importer for VtkImporter {
@@ -71,11 +90,36 @@ impl Importer for VtkImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
-        let piece = match self.format {
-            Format::VtkLegacy => legacy::parse(bytes)?,
-            _ => xmlfmt::parse(bytes)?,
-        };
-        build(piece, context)
+        self.read_with_grid(bytes, context, |_| ()).map(|(doc, ())| doc)
+    }
+}
+
+/// Validated topology and original data arrays from a VTK import.
+pub struct VtkGrid<'a>(&'a Piece);
+
+impl<'a> VtkGrid<'a> {
+    /// Positions as XYZ triples.
+    pub fn points(&self) -> &'a [[f64; 3]] {
+        self.0.points.as_chunks::<3>().0
+    }
+
+    /// Cells in file order as VTK type numbers and their point indices.
+    pub fn cells(&self) -> impl Iterator<Item = (u8, &'a [u32])> + 'a {
+        let piece = self.0;
+        piece.types.iter().copied().zip(
+            piece
+                .starts
+                .windows(2)
+                .map(|range| &piece.conn[range[0]..range[1]]),
+        )
+    }
+
+    pub fn point_data(&self) -> &'a [VtkArray] {
+        &self.0.point_data
+    }
+
+    pub fn cell_data(&self) -> &'a [VtkArray] {
+        &self.0.cell_data
     }
 }
 
@@ -95,16 +139,18 @@ pub(crate) enum Role {
 
 /// A named array of tuples, widened to `f64`.
 #[derive(Debug, Clone)]
-pub(crate) struct Array {
+pub struct VtkArray {
     pub name: String,
     pub comps: usize,
     pub data: Vec<f64>,
-    pub role: Role,
+    pub(crate) role: Role,
     /// The source type was integral, so one-component data is kept as integers.
     pub integer: bool,
 }
 
-impl Array {
+pub(crate) use VtkArray as Array;
+
+impl VtkArray {
     fn tuples(&self) -> usize {
         self.data.len().checked_div(self.comps).unwrap_or(0)
     }
@@ -583,7 +629,6 @@ fn attach(set: &mut AttributeSet<f64>, arrays: &[Array], domain: Domain, rows: O
 }
 
 fn build(mut piece: Piece, context: &ImportContext) -> Result<Document<f64>> {
-    piece.finish()?;
     if piece.num_points() == 0 {
         return Err(error(Location::Unknown, "the file contains no points"));
     }
