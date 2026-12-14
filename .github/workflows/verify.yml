@@ -35,6 +35,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Line tables only: backtraces keep their files and lines, and the linker no
+  # longer runs out of memory. With full debug info the Windows runner failed
+  # to link iron-formats' test binaries (LNK1102); the PDBs for this workspace
+  # reach tens of gigabytes.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   tests:
