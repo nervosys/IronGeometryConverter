@@ -47,7 +47,7 @@ runs the plugin's own code inside the real application, against real geometry,
 and checks the numbers against values known exactly.
 
 ```bash
-cargo build --release -p iron-ffi
+cargo build --release -p igc-ffi
 python plugins/tests/run_in_hosts.py
 ```
 
@@ -109,7 +109,7 @@ instant they click the toolbar button.
 ## Running
 
 ```bash
-cargo build --release -p iron-ffi
+cargo build --release -p igc-ffi
 export IRONGEOMETRYCONVERTER_LIB=$PWD/target/release/libirongeometryconverter.so   # or .dll / .dylib
 python -m unittest discover plugins/tests -v
 ```

@@ -28,8 +28,8 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use iron_core::Aabb3;
-use iron_store::codec::{Compression, IndexWidth, PositionEncoding};
+use igc_core::Aabb3;
+use igc_store::codec::{Compression, IndexWidth, PositionEncoding};
 use libfuzzer_sys::fuzz_target;
 
 #[derive(Arbitrary, Debug, Clone, Copy)]
@@ -57,26 +57,26 @@ fuzz_target!(|input: (Op, &[u8])| {
             let _ = Compression::Lz4.decode(data);
         }
         Op::PositionsF64 => {
-            let _ = iron_store::codec::decode_positions(data, PositionEncoding::F64);
+            let _ = igc_store::codec::decode_positions(data, PositionEncoding::F64);
         }
         Op::PositionsF32 => {
-            let _ = iron_store::codec::decode_positions(data, PositionEncoding::F32);
+            let _ = igc_store::codec::decode_positions(data, PositionEncoding::F32);
         }
         Op::PositionsQuantized(b) => {
             let bounds = Aabb3::new(
-                iron_core::Vec3::new(b[0], b[1], b[2]),
-                iron_core::Vec3::new(b[3], b[4], b[5]),
+                igc_core::Vec3::new(b[0], b[1], b[2]),
+                igc_core::Vec3::new(b[3], b[4], b[5]),
             );
-            let _ = iron_store::codec::decode_positions(
+            let _ = igc_store::codec::decode_positions(
                 data,
                 PositionEncoding::Quantized16 { bounds },
             );
         }
         Op::IndicesU16 => {
-            let _ = iron_store::codec::decode_indices(data, IndexWidth::U16);
+            let _ = igc_store::codec::decode_indices(data, IndexWidth::U16);
         }
         Op::IndicesU32 => {
-            let _ = iron_store::codec::decode_indices(data, IndexWidth::U32);
+            let _ = igc_store::codec::decode_indices(data, IndexWidth::U32);
         }
     }
 });

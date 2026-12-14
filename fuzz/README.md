@@ -56,9 +56,9 @@ while the parser *behind* the header stays shallow. Seed it from our own
 writers:
 
 ```sh
-cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_detected
-cargo run -p iron-formats --example write_seeds -- fuzz/corpus/read_named
-cargo run -p iron-formats --example write_seeds -- fuzz/corpus/postprocess_imported
+cargo run -p igc-formats --example write_seeds -- fuzz/corpus/read_detected
+cargo run -p igc-formats --example write_seeds -- fuzz/corpus/read_named
+cargo run -p igc-formats --example write_seeds -- fuzz/corpus/postprocess_imported
 ```
 
 That writes a valid file per writable format across four documents — triangles,
@@ -231,7 +231,7 @@ fails to compile rather than going quietly unfuzzed.
 Only that a call **returns**. An `Err` is a correct, expected outcome — the
 targets deliberately ignore which answer comes back. What must not happen:
 
-- a **panic**, which kills a Rust host and which `catch_unwind` in `iron-ffi`
+- a **panic**, which kills a Rust host and which `catch_unwind` in `igc-ffi`
   converts into an error only at the C boundary;
 - an **abort**, which nothing can catch. `Vec::with_capacity` aborts rather than
   returning an error when it cannot allocate, and that is precisely how a

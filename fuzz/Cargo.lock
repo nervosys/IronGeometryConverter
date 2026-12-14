@@ -92,73 +92,73 @@ dependencies = [
 ]
 
 [[package]]
-name = "iron-autodiff"
+name = "igc-autodiff"
 version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
-name = "iron-core"
+name = "igc-core"
 version = "0.1.0"
 dependencies = [
- "iron-autodiff",
+ "igc-autodiff",
  "serde",
  "thiserror",
 ]
 
 [[package]]
-name = "iron-formats"
+name = "igc-formats"
 version = "0.1.0"
 dependencies = [
- "iron-autodiff",
- "iron-core",
- "iron-geom",
- "iron-ops",
- "iron-store",
+ "igc-autodiff",
+ "igc-core",
+ "igc-geom",
+ "igc-ops",
+ "igc-store",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "iron-formats-fuzz"
+name = "igc-formats-fuzz"
 version = "0.0.0"
 dependencies = [
  "arbitrary",
- "iron-core",
- "iron-formats",
- "iron-store",
+ "igc-core",
+ "igc-formats",
+ "igc-store",
  "libfuzzer-sys",
 ]
 
 [[package]]
-name = "iron-geom"
+name = "igc-geom"
 version = "0.1.0"
 dependencies = [
- "iron-autodiff",
- "iron-core",
+ "igc-autodiff",
+ "igc-core",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "iron-ops"
+name = "igc-ops"
 version = "0.1.0"
 dependencies = [
- "iron-autodiff",
- "iron-core",
- "iron-geom",
+ "igc-autodiff",
+ "igc-core",
+ "igc-geom",
  "serde",
 ]
 
 [[package]]
-name = "iron-store"
+name = "igc-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "iron-autodiff",
- "iron-core",
- "iron-geom",
+ "igc-autodiff",
+ "igc-core",
+ "igc-geom",
  "lz4_flex",
  "serde",
  "serde_json",

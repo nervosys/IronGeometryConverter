@@ -77,9 +77,9 @@ Two recent changes, each verified to produce byte-identical output:
 ### Reproducing these, and reading them honestly
 
 ```bash
-cargo run --release -p iron-agent --example workflow_bench   # the stages
-cargo run --release -p iron-agent --example scaling_probe    # is it really linear?
-cargo run --release -p iron-agent --example bvh_query_cost   # where a query's cost goes
+cargo run --release -p igc-agent --example workflow_bench   # the stages
+cargo run --release -p igc-agent --example scaling_probe    # is it really linear?
+cargo run --release -p igc-agent --example bvh_query_cost   # where a query's cost goes
 ```
 
 `scaling_probe` carries a control — a plain sum over face areas, unarguably
@@ -116,7 +116,7 @@ Two limits on the method, both observed rather than assumed:
 ### 1. Fully differentiable
 
 Nothing in the engine mentions `f64` directly. Every position, normal, weight
-and knot is a [`Scalar`](crates/iron-autodiff/src/scalar.rs), so the *same* code
+and knot is a [`Scalar`](crates/igc-autodiff/src/scalar.rs), so the *same* code
 serves an ordinary pipeline and a differentiable one:
 
 ```rust
@@ -146,7 +146,7 @@ Hessian-vector products.
 
 ### 2. Agentic-first
 
-The [ontology](crates/iron-agent/src/schema.rs) is the source of truth, not
+The [ontology](crates/igc-agent/src/schema.rs) is the source of truth, not
 documentation *about* the source of truth. Operations declare their parameter
 types and ranges, their preconditions, their effects on the object population,
 whether they mutate and whether they can be undone.
@@ -207,7 +207,7 @@ Creo are early — and every import records the support level and what was lost.
 See [docs/FORMATS.md](docs/FORMATS.md#native-cad-formats).
 
 The part most converters get wrong is not the triangles — it is the *context*.
-[`CoordinateFrame`](crates/iron-core/src/units.rs) carries units, up-axis and
+[`CoordinateFrame`](crates/igc-core/src/units.rs) carries units, up-axis and
 handedness together, and conversions between programs are computed rather than
 hand-written per pair:
 
@@ -224,7 +224,7 @@ A file that declares its own units is authoritative; `assume_frame` is a
 
 A neural network is also a program that computes with geometry, and increasingly
 it is the program on the *other* end — the thing being handed a part to judge,
-complete or redesign. It cannot read a mesh. `iron-encode` is the boundary:
+complete or redesign. It cannot read a mesh. `igc-encode` is the boundary:
 
 | Encoding | Shape | Differentiable |
 |---|---|---|
@@ -269,7 +269,7 @@ whose two faces disagree, so the sign flips along a surface that does not exist.
 ### 5. Streaming and chunking
 
 Splitting a vertex buffer into blocks is easy and useless — a face in block 40
-can reference a vertex in block 3. `iron-store` splits by *position* into
+can reference a vertex in block 3. `igc-store` splits by *position* into
 self-contained tiles, so one tile can be decoded and used with nothing else
 resident. Buffers are named by the hash of their contents, which gives
 deduplication, integrity checking and safe caching without any of them being a
@@ -293,8 +293,8 @@ python plugins/tests/run_in_hosts.py   # and inside the hosts that are installed
 #   FreeCAD 1.1.3: 14 checks | Unreal 5.8: 21 checks, building the plugin first
 # Link the *import* library, not the static one: `-lirongeometryconverter` would pick
 # `irongeometryconverter.lib`, which on Windows is the staticlib and pulls in all of std.
-clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c   target/release/irongeometryconverter.dll.lib -o abi_smoke && ./abi_smoke     # Windows
-clang -I crates/iron-ffi/include crates/iron-ffi/examples/abi_smoke.c   -L target/release -lirongeometryconverter -o abi_smoke && ./abi_smoke        # Linux/macOS
+clang -I crates/igc-ffi/include crates/igc-ffi/examples/abi_smoke.c   target/release/irongeometryconverter.dll.lib -o abi_smoke && ./abi_smoke     # Windows
+clang -I crates/igc-ffi/include crates/igc-ffi/examples/abi_smoke.c   -L target/release -lirongeometryconverter -o abi_smoke && ./abi_smoke        # Linux/macOS
 
 iron ontology                         # everything the engine can do
 iron info bracket.step --topology     # what a file holds, and whether it is sound
@@ -366,17 +366,17 @@ every host with no binding work at all. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
 | Crate | Role |
 |---|---|
-| `iron-autodiff` | Reverse-mode tape, forward-mode duals, the `Scalar` trait |
-| `iron-core` | Ids, units, tolerances, linear algebra generic over `Scalar` |
-| `iron-geom` | Mesh, point cloud, NURBS, B-rep, scene, document |
-| `iron-store` | Content-addressed chunks, tiling, the `.igx` container |
-| `iron-formats` | Detection, twelve readers and writers plus twelve native CAD readers, the post-process pipeline |
-| `iron-ops` | Repair, smoothing, mass properties, element quality, decimation, subdivision, BVH queries, losses, the optimiser |
-| `iron-encode` | Surface sampling, signed distance, occupancy, fitting losses, `.npy` — geometry as a model reads it |
-| `iron-ontology` | Schema, actions, the world trait, the conformance harness |
-| `iron-agent` | The engine's own ontology, implemented; the RPC server |
-| `iron-ffi` | The C ABI |
-| `iron-cli` | The `iron` binary |
+| `igc-autodiff` | Reverse-mode tape, forward-mode duals, the `Scalar` trait |
+| `igc-core` | Ids, units, tolerances, linear algebra generic over `Scalar` |
+| `igc-geom` | Mesh, point cloud, NURBS, B-rep, scene, document |
+| `igc-store` | Content-addressed chunks, tiling, the `.igx` container |
+| `igc-formats` | Detection, twelve readers and writers plus twelve native CAD readers, the post-process pipeline |
+| `igc-ops` | Repair, smoothing, mass properties, element quality, decimation, subdivision, BVH queries, losses, the optimiser |
+| `igc-encode` | Surface sampling, signed distance, occupancy, fitting losses, `.npy` — geometry as a model reads it |
+| `igc-ontology` | Schema, actions, the world trait, the conformance harness |
+| `igc-agent` | The engine's own ontology, implemented; the RPC server |
+| `igc-ffi` | The C ABI |
+| `igc-cli` | The `iron` binary |
 
 ## Worked examples
 
@@ -386,7 +386,7 @@ because the generator has no gradient. Here, eight cage vertices drive a
 subdivided surface and the gradient flows back through the subdivision:
 
 ```
-$ cargo run --release -p iron-ops --example fit_cage_to_scan
+$ cargo run --release -p igc-ops --example fit_cage_to_scan
 cage            8 vertices (24 parameters)
 driven surface  192 faces
 scan            1106 points
@@ -413,7 +413,7 @@ Because the encoding is differentiable, the mesh can be fitted to the field
 directly, and stays a valid mesh the whole way:
 
 ```
-$ cargo run --release -p iron-encode --example fit_to_field
+$ cargo run --release -p igc-encode --example fit_to_field
 target field   24^3 cells over +/-1.25 canonical units, truncated at +/-0.25
 candidate      266 vertices (798 parameters), 528 faces
 worst deviation 0.2488 before fitting

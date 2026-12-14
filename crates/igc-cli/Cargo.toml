@@ -1,0 +1,23 @@
+[package]
+name = "igc-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The `iron` command-line interface to IronGeometryConverter"
+
+[[bin]]
+name = "iron"
+path = "src/main.rs"
+
+[dependencies]
+igc-agent.workspace = true
+igc-core.workspace = true
+igc-formats.workspace = true
+igc-geom.workspace = true
+igc-ops.workspace = true
+igc-store.workspace = true
+clap = { workspace = true }
+serde_json = { workspace = true }

@@ -30,12 +30,12 @@ rather than hard-coding a list.
 ## Building the library
 
 ```bash
-cargo build --release -p iron-ffi
+cargo build --release -p igc-ffi
 ```
 
 Produces `irongeometryconverter.dll` (Windows), `libirongeometryconverter.so` (Linux) or
 `libirongeometryconverter.dylib` (macOS) in `target/release`, plus the C header at
-`crates/iron-ffi/include/irongeometryconverter.h`.
+`crates/igc-ffi/include/irongeometryconverter.h`.
 
 Every plugin finds it the same way:
 
@@ -229,7 +229,7 @@ reported as not run, never as passed.
 
 See [plugins/tests/README.md](../plugins/tests/README.md).
 
-The C ABI is verified separately by `crates/iron-ffi/examples/abi_smoke.c`,
+The C ABI is verified separately by `crates/igc-ffi/examples/abi_smoke.c`,
 which compiles against the published header and links the built library — so a
 header that has drifted from the implementation fails here rather than in
 someone else's build.

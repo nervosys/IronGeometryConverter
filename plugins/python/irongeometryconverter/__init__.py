@@ -152,7 +152,7 @@ def load_library(path: str | None = None) -> ctypes.CDLL:
     except OSError as e:
         raise EngineFailure(
             f"could not load the IronGeometryConverter library from {resolved!r}: {e}\n"
-            "Build it with `cargo build --release -p iron-ffi`, or set "
+            "Build it with `cargo build --release -p igc-ffi`, or set "
             "IRONGEOMETRYCONVERTER_LIB to the built library."
         ) from e
 

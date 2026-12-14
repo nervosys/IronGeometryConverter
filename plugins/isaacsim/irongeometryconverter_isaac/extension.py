@@ -82,7 +82,7 @@ class IronGeometryConverterExtension(omni.ext.IExt):
         except irongeometryconverter.EngineFailure as e:
             self._set_status(
                 f"the engine library could not be loaded: {e}. "
-                "Build it with `cargo build --release -p iron-ffi` and set IRONGEOMETRYCONVERTER_LIB."
+                "Build it with `cargo build --release -p igc-ffi` and set IRONGEOMETRYCONVERTER_LIB."
             )
 
     def on_shutdown(self) -> None:

@@ -7,22 +7,24 @@ break the public API.
 
 ## [0.1.0] - Unreleased
 
-First release.
+First release. The crates are named `igc-*`, because several `iron-*`
+names on crates.io belong to other projects; the `iron` command and the
+`irongeometryconverter` shared library keep their names.
 
 - An engine in thirteen crates: identifiers, units and tolerances
-  (iron-core); forward- and reverse-mode differentiation (iron-autodiff);
-  meshes, point clouds, NURBS, B-rep and scenes (iron-geom); content-addressed
-  storage, streaming and level-of-detail tiling (iron-store); repair,
-  smoothing, subdivision, decimation, measurement and optimisation (iron-ops);
-  differentiable encodings for machine-learning consumers (iron-encode); a
-  machine-readable ontology and the agent-facing world over it (iron-ontology,
-  iron-agent); in-house DEFLATE, ZIP and XML (iron-codec); a C ABI (iron-ffi)
-  and the `iron` command line (iron-cli).
+  (igc-core); forward- and reverse-mode differentiation (igc-autodiff);
+  meshes, point clouds, NURBS, B-rep and scenes (igc-geom); content-addressed
+  storage, streaming and level-of-detail tiling (igc-store); repair,
+  smoothing, subdivision, decimation, measurement and optimisation (igc-ops);
+  differentiable encodings for machine-learning consumers (igc-encode); a
+  machine-readable ontology and the agent-facing world over it (igc-ontology,
+  igc-agent); in-house DEFLATE, ZIP and XML (igc-codec); a C ABI (igc-ffi)
+  and the `iron` command line (igc-cli).
 - Reading and writing STL, OBJ, PLY, OFF, glTF/GLB, USDA, DXF, XYZ, PCD and
   IGX; faceted STEP export.
 - Reading STEP, 3MF, Gaussian splats (`.splat`, SPZ), COLLADA, 3DS, VTK, FBX
   and binary USD (`.usdc`, `.usdz`).
-- Native CAD reading in iron-cad (Apache-2.0), ported from cadmpeg onto the
+- Native CAD reading in igc-cad (Apache-2.0), ported from cadmpeg onto the
   engine's own B-rep: IGES, ACIS, Rhino, OpenCascade BREP, FreeCAD and Creo
   View. SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor and Fusion 360
   are read through cadmpeg.

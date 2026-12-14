@@ -52,7 +52,7 @@ def engine_available() -> bool:
 needs_engine = unittest.skipUnless(
     engine_available(),
     "the IronGeometryConverter library is not loadable; build it with "
-    "`cargo build --release -p iron-ffi` and set IRONGEOMETRYCONVERTER_LIB",
+    "`cargo build --release -p igc-ffi` and set IRONGEOMETRYCONVERTER_LIB",
 )
 
 

@@ -18,7 +18,7 @@ is both safer and easier to turn into a regression test.
 A useful report carries:
 
 - the input that triggers it, as small as you can make it;
-- the entry point — CLI, MCP server, `iron-ffi`, or a named plugin host;
+- the entry point — CLI, MCP server, `igc-ffi`, or a named plugin host;
 - what you observed, quoted: a panic message, an `abort`, a hang, a wrong
   answer, memory growth;
 - the commit or release you tested.
@@ -37,15 +37,15 @@ reach past the sandbox it was opened in:
   aborts on allocation failure and that cannot be caught, so a header-driven
   `with_capacity` — or `vec![0; n]` — is a denial of service. Every reservation
   must be bounded by what the input could actually hold, not by what the file
-  says about itself: see `format::reserve_for` in `iron-formats`, and the
-  manifest-length check in `iron-store`'s `IgxReader::open`.
+  says about itself: see `format::reserve_for` in `igc-formats`, and the
+  manifest-length check in `igc-store`'s `IgxReader::open`.
 - **Unbounded resource use** — memory or time — driven by a header field rather
   than by the bytes present. The rule the code follows: an allocation may be
   sized by the input, never by the input's *claim about itself*. Where the file
   carries the data, the size is checked against what is actually present; where
   it does not — a zero-filled glTF accessor, a compressed block — there is
   nothing to compare against and an absolute ceiling applies instead.
-- **Memory unsafety.** All eleven crates except `iron-ffi` carry
+- **Memory unsafety.** All eleven crates except `igc-ffi` carry
   `#![forbid(unsafe_code)]`, so this reduces to the C ABI surface.
 - **Path traversal** through any operation that names a file. With a
   `working_dir` set, a path must resolve inside it unless the caller has
@@ -69,7 +69,7 @@ reach past the sandbox it was opened in:
 ## Cryptography
 
 `blake3` is used for content addressing and corruption detection in
-`iron-store`, unkeyed. It is not a FIPS-approved algorithm and it is not an
+`igc-store`, unkeyed. It is not a FIPS-approved algorithm and it is not an
 authentication mechanism: it will tell you a blob changed, and it will not tell
 you who changed it. Do not rely on it as a tamper seal. Deployments under a
 FIPS 140-3 obligation should treat the store's digests as checksums and place

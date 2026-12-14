@@ -16,7 +16,7 @@ failing, because an absent optional toolchain is not a broken repository.
 
 Usage:
 
-    cargo build --release -p iron-ffi
+    cargo build --release -p igc-ffi
     python plugins/dotnet/build_and_test.py
 """
 
@@ -137,7 +137,7 @@ def main() -> int:
     if library is None:
         return skip(
             "the engine library is not built. Run "
-            "`cargo build --release -p iron-ffi` first."
+            "`cargo build --release -p igc-ffi` first."
         )
 
     print(f"compiler {compiler}")

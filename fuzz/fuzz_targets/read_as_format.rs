@@ -13,11 +13,11 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use iron_formats::Format;
+use igc_formats::Format;
 use libfuzzer_sys::fuzz_target;
 
 /// Chosen from the input rather than derived on `Format` itself, so that
-/// `iron-formats` does not take an `arbitrary` dependency purely for fuzzing.
+/// `igc-formats` does not take an `arbitrary` dependency purely for fuzzing.
 /// The list is exhaustive on purpose: a new format added to the enum without a
 /// line here would be silently unfuzzed, so the `match` below has no wildcard
 /// arm and stops compiling instead.
@@ -62,7 +62,7 @@ impl From<Which> for Format {
 
 fuzz_target!(|input: (Which, &[u8])| {
     let (which, data) = input;
-    let registry = iron_formats::Registry::with_builtins();
-    let context = iron_formats::ImportContext::default();
+    let registry = igc_formats::Registry::with_builtins();
+    let context = igc_formats::ImportContext::default();
     let _ = registry.read_as(which.into(), data, &context);
 });

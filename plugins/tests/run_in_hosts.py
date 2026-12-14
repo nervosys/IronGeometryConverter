@@ -17,7 +17,7 @@ is how a harness starts lying.
 
 Usage:
 
-    cargo build --release -p iron-ffi
+    cargo build --release -p igc-ffi
     python plugins/tests/run_in_hosts.py
 
 Exit status is non-zero only if a host was found *and* its checks failed.
@@ -317,7 +317,7 @@ def run_unreal(executable: str, library: str, out_dir: str) -> bool:
     lib_dir = os.path.join(third_party, "lib", "Win64")
     os.makedirs(include_dir, exist_ok=True)
     os.makedirs(lib_dir, exist_ok=True)
-    shutil.copy2(os.path.join(REPO, "crates", "iron-ffi", "include", "irongeometryconverter.h"), include_dir)
+    shutil.copy2(os.path.join(REPO, "crates", "igc-ffi", "include", "irongeometryconverter.h"), include_dir)
     shutil.copy2(library, lib_dir)
     import_library = library + ".lib"
     if os.path.isfile(import_library):
@@ -402,7 +402,7 @@ def main() -> int:
     library = engine_library()
     if library is None:
         print("skipped: the engine library is not built. Run "
-              "`cargo build --release -p iron-ffi` first.")
+              "`cargo build --release -p igc-ffi` first.")
         return 0
     print(f"engine {library}\n")
 

@@ -217,7 +217,7 @@ texture that is an `embedded:<n>` reference has no file to name and is not
 written.
 
 Binary `.usdc` (and `.usd` files that are binary) and packaged `.usdz` are
-read by `iron-cad`'s own port of cadmpeg 0.6.12's USD decoder (Apache-2.0),
+read by `igc-cad`'s own port of cadmpeg 0.6.12's USD decoder (Apache-2.0),
 always built in: crate versions 0.0.1 to 0.9.0, with USD's LZ4 framing and
 integer compression. The document is the one the USDA reader gives for the same
 stage, in the stage's own `metersPerUnit` and `upAxis`: meshes with normals,
@@ -421,9 +421,9 @@ tiles are self-contained and what that costs.
 
 ### IGES
 
-Read by `iron-cad`, the engine's own port of cadmpeg 0.6.12's IGES decoder
+Read by `igc-cad`, the engine's own port of cadmpeg 0.6.12's IGES decoder
 (Apache-2.0, see `docs/PORTING.md`), always built in. The exact B-rep goes into
-`iron-geom` and is tessellated on read: one mesh per body, in millimetres
+`igc-geom` and is tessellated on read: one mesh per body, in millimetres
 (`CAD_MM`) from the Global section's unit flag and model scale.
 
 - Curves: lines, arcs, ellipses, copious data, splines (112, 126), composite
@@ -450,7 +450,7 @@ Metadata records `cad_format` = `iges` and the IGES version. Read only.
 
 ### ACIS (SAT, SAB)
 
-Read by `iron-cad`, the engine's own port of cadmpeg 0.6.12's ACIS decoder
+Read by `igc-cad`, the engine's own port of cadmpeg 0.6.12's ACIS decoder
 (`cadmpeg-asm` and `cadmpeg-codec-sat`; Apache-2.0), always built in. Text
 (`.sat`, `.smt`) and binary (`.sab`, `.smb`) streams, ACIS and ASM branches,
 legacy (below 700), 700+ and extended save formats. The exact B-rep goes into
@@ -479,7 +479,7 @@ Read only.
 
 ### OpenCascade BREP and FreeCAD
 
-Read by `iron-cad`'s own port of cadmpeg 0.6.12's FreeCAD decoder
+Read by `igc-cad`'s own port of cadmpeg 0.6.12's FreeCAD decoder
 (Apache-2.0), always built in.
 
 **BREP** (`.brep`, `.brp`; recognised by its `CASCADE Topology` banner): text
@@ -508,7 +508,7 @@ provenance says so.
 
 ### Creo View (PVZ)
 
-Read by `iron-cad`'s own port of cadmpeg 0.6.12's Creo View decoder
+Read by `igc-cad`'s own port of cadmpeg 0.6.12's Creo View decoder
 (Apache-2.0), always built in. A `.pvz` package's structure (binary PVS
 0301–0305, or XML) becomes scene nodes with their placements (metres into
 millimetres) and property metadata. Each part brings its exact B-rep where the
@@ -525,7 +525,7 @@ have been through it, one the port refuses is offered to cadmpeg when
 
 ### Rhino (3DM)
 
-Read by `iron-cad`'s own port of cadmpeg 0.6.12's openNURBS decoder
+Read by `igc-cad`'s own port of cadmpeg 0.6.12's openNURBS decoder
 (Apache-2.0), always built in: archive versions 2–5 and 50–90 (version 1 is
 refused). The file's unit is baked into millimetres (`CAD_MM`); a file with no
 unit keeps its values, unitless. B-rep objects become exact B-reps (planes,
@@ -549,7 +549,7 @@ so.
 SolidWorks, CATIA V5, Siemens NX, PTC Creo, Inventor,
 Fusion 360 is read through
 [cadmpeg](https://github.com/cadmpeg/cadmpeg) 0.6.12, under the default
-`native-cad` feature of `iron-formats`. Most of these formats are proprietary
+`native-cad` feature of `igc-formats`. Most of these formats are proprietary
 and undocumented; cadmpeg decodes them under clean-room rules, from legally
 possessed files and public documentation, never from vendor SDKs. Building with
 `--no-default-features` drops the dependency; the formats are still recognised

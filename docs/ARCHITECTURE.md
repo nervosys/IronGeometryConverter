@@ -6,15 +6,15 @@ obvious.
 ## The stack
 
 ```
-  iron-cli            iron-ffi            (plugins: 6 hosts)
+  igc-cli            igc-ffi            (plugins: 6 hosts)
       │                   │                        │
       └───────────────────┴────────────────────────┘
                           │
-                     iron-agent          the engine's ontology, implemented
+                     igc-agent          the engine's ontology, implemented
                           │
       ┌──────────────┬────┴─────────┬──────────────────┐
       │              │              │                  │
- iron-ontology  iron-formats    iron-ops          iron-encode
+ igc-ontology  igc-formats    igc-ops          igc-encode
  schema,        detection, 12   repair,           surface samples,
  actions,       readers and     smoothing, mass   signed distance,
  conformance    writers, post-  properties,       occupancy, .npy
@@ -24,19 +24,19 @@ obvious.
       │              │              │                  │
       └──────────────┴────┬─────────┴──────────────────┘
                           │
-              iron-store  ·  iron-geom
+              igc-store  ·  igc-geom
         chunks, tiling,     mesh, cloud, NURBS,
         the .igx container  B-rep, scene, document
                           │
-                     iron-core
+                     igc-core
               ids, units, tolerances,
          linear algebra generic over Scalar
                           │
-                   iron-autodiff
+                   igc-autodiff
             the Scalar trait, tape, duals
 ```
 
-Dependencies point downward only. `iron-ontology` knows nothing about geometry —
+Dependencies point downward only. `igc-ontology` knows nothing about geometry —
 which is exactly what lets its conformance harness test the geometry engine, a
 plugin bridge and a remote service with the same code.
 
@@ -274,7 +274,7 @@ will actually read it.
 
 ## Where differentiability stops, and why
 
-Most of `iron-ops` is generic over the scalar type. Two things are not, and the
+Most of `igc-ops` is generic over the scalar type. Two things are not, and the
 line between them is worth stating because it is not arbitrary.
 
 **Loop subdivision is generic.** Its topology depends only on the mesh's
@@ -318,7 +318,7 @@ once per project, subtly differently each time, and the resulting datasets are
 silently incomparable: one normalised by bounding box and one by centroid, one
 sampling vertices and one sampling area, both called "the point cloud".
 
-`iron-encode` puts the step in the engine. That is not just deduplication. It is
+`igc-encode` puts the step in the engine. That is not just deduplication. It is
 what makes the traffic go both ways, because the engine's geometry is generic
 over `Scalar` and an encoding computed here is therefore *differentiable*. A
 loss measured on the arrays differentiates back to the vertices that produced
@@ -347,7 +347,7 @@ surface as the surface deforms underneath them.
 
 That trade-off was worth measuring rather than merely removing. Vertex density
 records a mesh's *history*, not its shape, so averaging over vertices weights
-the tessellation. `iron_encode::sampled_chamfer` exists because the error is not
+the tessellation. `igc_encode::sampled_chamfer` exists because the error is not
 marginal: over two halves of equal area, one subdivided 8x8 and one left as two
 triangles, with a cloud lying on the coarse half, the true area-weighted mean
 distance is exactly 0.25 — and the vertex-weighted mean is above 0.45, because
@@ -363,7 +363,7 @@ The same reasoning governs `Normalization`: captured once from the values,
 never differentiable. A normaliser derived from the thing being optimised is a
 normaliser the optimiser can cheat — with a differentiable scale, a model could
 reduce any distance-based loss by shrinking the geometry. This is the rule
-`iron_ops::Norm` already follows, for the same reason.
+`igc_ops::Norm` already follows, for the same reason.
 
 And because the transform is *recorded* rather than applied and forgotten, a
 prediction can come home. The engine's position everywhere else is that a file
@@ -420,7 +420,7 @@ micrometres the objective became stiff enough that the optimiser diverged
 outright, and the report described the result as `-684382676.6% better`.
 
 Each built-in term now divides by the appropriate power of the model's own size,
-captured once at the start of the run (`iron_ops::Norm`). Every term measures a
+captured once at the start of the run (`igc_ops::Norm`). Every term measures a
 *fraction* — squared relative displacement, squared relative volume error — so a
 weight means the same thing at any scale. The same comparison now gives 32.1%,
 31.9% and 31.9%, and `hold_volume = 50` holds the volume to 0.1% while still
@@ -439,7 +439,7 @@ percentage improvement.
 
 ## Where the engine deliberately stops
 
-**It is not a solid-modelling kernel.** `iron-geom::brep` is a faithful
+**It is not a solid-modelling kernel.** `igc-geom::brep` is a faithful
 *container* for B-rep topology with the checks that say whether what was read is
 self-consistent. There is no boolean operation, no filleting, no surface-surface
 intersection. Those are years of work and several existing implementations do
@@ -447,7 +447,7 @@ them well; this engine's job is to be the layer *between* such a kernel and
 everything else.
 
 **Its surface trimming is a tessellator, not a kernel.** `Brep::tessellate` (in
-`iron-geom::tessellate`) meshes each face clipped to its boundary loops, with
+`igc-geom::tessellate`) meshes each face clipped to its boundary loops, with
 winding and per-corner normals taken from the underlying surface, and welds the
 result so faces that share an edge share its vertices. It is built for display and
 conversion, not for geometry that has to be exact:
@@ -477,7 +477,7 @@ conversion, not for geometry that has to be exact:
 internal-layout format with no published stable specification. Approximating it
 would produce files that appear to work and then fail inside the runtime.
 
-**It meshes nothing, and it measures only surface elements.** `iron-ops::quality`
+**It meshes nothing, and it measures only surface elements.** `igc-ops::quality`
 reports triangle quality and can improve it by moving vertices, which is what
 makes a surface fit to hand to a solver. It does not generate a mesh, and it does
 not build the *volume* mesh — the tetrahedra or hexahedra — that a structural or

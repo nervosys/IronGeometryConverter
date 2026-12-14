@@ -6,8 +6,8 @@ ported module names its source in its documentation.
 
 ## miniz_oxide 0.9.1 and flate2 1.1.11 (MIT)
 
-Ported into `crates/iron-codec/src/inflate.rs` (DEFLATE, zlib and gzip
-decoding) and `crates/iron-codec/src/deflate.rs` (the DEFLATE compressor, with
+Ported into `crates/igc-codec/src/inflate.rs` (DEFLATE, zlib and gzip
+decoding) and `crates/igc-codec/src/deflate.rs` (the DEFLATE compressor, with
 zlib and gzip wrapping). The notices below are those of the two crates' MIT
 licence files.
 
@@ -72,7 +72,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## zip 9.6.1 (MIT)
 
-Ported into `crates/iron-codec/src/zip.rs` (reading stored and deflated ZIP
+Ported into `crates/igc-codec/src/zip.rs` (reading stored and deflated ZIP
 entries, ZIP64, CP437 names; writing stored and deflated entries with ZIP64
 records). The notice below is that of the crate's `LICENSE` file.
 
@@ -102,7 +102,7 @@ SOFTWARE.
 
 ## roxmltree 0.21.2 (MIT)
 
-Ported into `iron-codec::xml` (`crates/iron-codec/src/xml.rs`, `xml/`). The
+Ported into `igc-codec::xml` (`crates/igc-codec/src/xml.rs`, `xml/`). The
 notice below is that of the crate's `LICENSE-MIT` file.
 
 ```
@@ -131,7 +131,7 @@ SOFTWARE.
 
 ## ego-tree (ISC)
 
-roxmltree's tree structure, ported with it into `iron-codec::xml`, is a
+roxmltree's tree structure, ported with it into `igc-codec::xml`, is a
 heavily modified ego-tree. Its notice, as in ego-tree's `LICENSE`:
 
 ```
@@ -152,7 +152,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## lzma-rs (MIT)
 
-`iron-codec::lzma` (LZMA, LZMA2 and `.xz` decoding) is ported from lzma-rs
+`igc-codec::lzma` (LZMA, LZMA2 and `.xz` decoding) is ported from lzma-rs
 0.3.0, `src/decode`. Its notice, as in lzma-rs's `LICENSE`:
 
 ```

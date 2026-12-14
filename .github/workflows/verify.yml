@@ -99,7 +99,7 @@ jobs:
       - name: Build the shared library
         env:
           CARGO_BUILD_JOBS: 2
-        run: cargo build --release -p iron-ffi
+        run: cargo build --release -p igc-ffi
 
       # The plugins run against the real engine with their hosts stubbed. This
       # is the layer that catches a wrong operation name, an argument the
@@ -114,8 +114,8 @@ jobs:
       # here rather than in someone else's build.
       - name: C ABI
         run: |
-          cc -I crates/iron-ffi/include \
-             crates/iron-ffi/examples/abi_smoke.c \
+          cc -I crates/igc-ffi/include \
+             crates/igc-ffi/examples/abi_smoke.c \
              -L target/release -lirongeometryconverter \
              -o abi_smoke
           LD_LIBRARY_PATH=target/release ./abi_smoke
@@ -124,5 +124,5 @@ jobs:
       # README quotes their numbers.
       - name: Examples
         run: |
-          cargo run --release -p iron-encode --example fit_to_field
-          cargo run --release -p iron-ops --example fit_cage_to_scan
+          cargo run --release -p igc-encode --example fit_to_field
+          cargo run --release -p igc-ops --example fit_cage_to_scan

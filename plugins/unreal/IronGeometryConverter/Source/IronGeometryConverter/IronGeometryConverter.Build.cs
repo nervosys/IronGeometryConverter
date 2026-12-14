@@ -27,7 +27,7 @@ public class IronGeometryConverter : ModuleRules
 
         // The engine is a C library. Its header is checked in; the built
         // library is expected beside it, which is what `cargo build --release
-        // -p iron-ffi` followed by a copy produces.
+        // -p igc-ffi` followed by a copy produces.
         string ThirdParty = Path.Combine(ModuleDirectory, "..", "..", "ThirdParty", "IronGeometryConverter");
         PublicIncludePaths.Add(Path.Combine(ThirdParty, "include"));
 

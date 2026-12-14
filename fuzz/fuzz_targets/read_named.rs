@@ -22,7 +22,7 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use iron_formats::{ImportContext, Registry};
+use igc_formats::{ImportContext, Registry};
 use libfuzzer_sys::fuzz_target;
 
 /// Extensions rather than formats, because that is what a filename carries and
