@@ -1,0 +1,17 @@
+[package]
+name = "igc-encode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Differentiable encodings of geometry for machine-learning consumers: surface samples, signed distance fields, occupancy grids"
+
+[dependencies]
+igc-autodiff.workspace = true
+igc-core.workspace = true
+igc-geom.workspace = true
+igc-ops.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }

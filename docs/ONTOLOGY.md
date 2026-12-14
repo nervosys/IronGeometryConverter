@@ -12,7 +12,7 @@ primary; the CLI, the C ABI, the JSON-RPC server and all six plugins are clients
 of it. There is no capability reachable only through a menu.
 
 ```
-                    iron-agent/src/schema.rs
+                    igc-agent/src/schema.rs
                   the single declaration
                             │
    ┌──────────┬─────────────┼─────────────┬──────────────┐

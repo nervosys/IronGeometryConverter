@@ -1,5 +1,5 @@
 [package]
-name = "iron-formats-fuzz"
+name = "igc-formats-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2024"
@@ -15,11 +15,11 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
-iron-formats = { path = "../crates/iron-formats" }
+igc-formats = { path = "../crates/igc-formats" }
 # For `CoordinateFrame`, which the post-processing pipeline converts into.
-iron-core = { path = "../crates/iron-core" }
+igc-core = { path = "../crates/igc-core" }
 # For the storage codec: the payload inside an IGX archive.
-iron-store = { path = "../crates/iron-store" }
+igc-store = { path = "../crates/igc-store" }
 
 [[bin]]
 name = "read_detected"

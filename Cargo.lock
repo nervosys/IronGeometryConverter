@@ -693,6 +693,142 @@ dependencies = [
 ]
 
 [[package]]
+name = "igc-agent"
+version = "0.1.0"
+dependencies = [
+ "igc-autodiff",
+ "igc-core",
+ "igc-encode",
+ "igc-formats",
+ "igc-geom",
+ "igc-ontology",
+ "igc-ops",
+ "igc-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "igc-autodiff"
+version = "0.1.0"
+
+[[package]]
+name = "igc-cad"
+version = "0.1.0"
+dependencies = [
+ "igc-codec",
+ "igc-core",
+ "igc-geom",
+]
+
+[[package]]
+name = "igc-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "igc-agent",
+ "igc-core",
+ "igc-formats",
+ "igc-geom",
+ "igc-ops",
+ "igc-store",
+ "serde_json",
+]
+
+[[package]]
+name = "igc-codec"
+version = "0.1.0"
+
+[[package]]
+name = "igc-core"
+version = "0.1.0"
+dependencies = [
+ "igc-autodiff",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "igc-encode"
+version = "0.1.0"
+dependencies = [
+ "igc-autodiff",
+ "igc-core",
+ "igc-geom",
+ "igc-ops",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "igc-ffi"
+version = "0.1.0"
+dependencies = [
+ "igc-agent",
+ "igc-core",
+ "serde_json",
+]
+
+[[package]]
+name = "igc-formats"
+version = "0.1.0"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-registry",
+ "cadmpeg-tessellate",
+ "igc-autodiff",
+ "igc-cad",
+ "igc-codec",
+ "igc-core",
+ "igc-geom",
+ "igc-ops",
+ "igc-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "igc-geom"
+version = "0.1.0"
+dependencies = [
+ "igc-autodiff",
+ "igc-core",
+ "serde",
+]
+
+[[package]]
+name = "igc-ontology"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "igc-ops"
+version = "0.1.0"
+dependencies = [
+ "igc-autodiff",
+ "igc-core",
+ "igc-geom",
+ "serde",
+]
+
+[[package]]
+name = "igc-store"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "igc-autodiff",
+ "igc-core",
+ "igc-geom",
+ "lz4_flex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "indexmap"
 version = "2.14.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -700,142 +836,6 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown",
-]
-
-[[package]]
-name = "iron-agent"
-version = "0.1.0"
-dependencies = [
- "iron-autodiff",
- "iron-core",
- "iron-encode",
- "iron-formats",
- "iron-geom",
- "iron-ontology",
- "iron-ops",
- "iron-store",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "iron-autodiff"
-version = "0.1.0"
-
-[[package]]
-name = "iron-cad"
-version = "0.1.0"
-dependencies = [
- "iron-codec",
- "iron-core",
- "iron-geom",
-]
-
-[[package]]
-name = "iron-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "iron-agent",
- "iron-core",
- "iron-formats",
- "iron-geom",
- "iron-ops",
- "iron-store",
- "serde_json",
-]
-
-[[package]]
-name = "iron-codec"
-version = "0.1.0"
-
-[[package]]
-name = "iron-core"
-version = "0.1.0"
-dependencies = [
- "iron-autodiff",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "iron-encode"
-version = "0.1.0"
-dependencies = [
- "iron-autodiff",
- "iron-core",
- "iron-geom",
- "iron-ops",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "iron-ffi"
-version = "0.1.0"
-dependencies = [
- "iron-agent",
- "iron-core",
- "serde_json",
-]
-
-[[package]]
-name = "iron-formats"
-version = "0.1.0"
-dependencies = [
- "cadmpeg-core",
- "cadmpeg-ir",
- "cadmpeg-registry",
- "cadmpeg-tessellate",
- "iron-autodiff",
- "iron-cad",
- "iron-codec",
- "iron-core",
- "iron-geom",
- "iron-ops",
- "iron-store",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "iron-geom"
-version = "0.1.0"
-dependencies = [
- "iron-autodiff",
- "iron-core",
- "serde",
-]
-
-[[package]]
-name = "iron-ontology"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "iron-ops"
-version = "0.1.0"
-dependencies = [
- "iron-autodiff",
- "iron-core",
- "iron-geom",
- "serde",
-]
-
-[[package]]
-name = "iron-store"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "iron-autodiff",
- "iron-core",
- "iron-geom",
- "lz4_flex",
- "serde",
- "serde_json",
 ]
 
 [[package]]

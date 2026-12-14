@@ -140,7 +140,7 @@ namespace Nervosys.IronGeometryConverter
                 {
                     throw new EngineFailureException(
                         "the IronGeometryConverter library could not be found. Build it with " +
-                        "`cargo build --release -p iron-ffi` and place irongeometryconverter.dll " +
+                        "`cargo build --release -p igc-ffi` and place irongeometryconverter.dll " +
                         "beside this assembly or on the PATH.", e);
                 }
             }
@@ -160,7 +160,7 @@ namespace Nervosys.IronGeometryConverter
             {
                 throw new EngineFailureException(
                     "the IronGeometryConverter library could not be found. Build it with " +
-                    "`cargo build --release -p iron-ffi` and place irongeometryconverter.dll " +
+                    "`cargo build --release -p igc-ffi` and place irongeometryconverter.dll " +
                     "beside this assembly or on the PATH.", e);
             }
 

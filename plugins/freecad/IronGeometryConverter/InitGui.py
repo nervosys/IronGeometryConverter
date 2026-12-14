@@ -64,7 +64,7 @@ class IronGeometryConverterWorkbench(FreeCADGui.Workbench):
         except Exception as e:  # noqa: BLE001 — must not prevent the workbench loading
             FreeCAD.Console.PrintWarning(
                 f"IronGeometryConverter: the engine library could not be loaded ({e}).\n"
-                "Build it with `cargo build --release -p iron-ffi` and set IRONGEOMETRYCONVERTER_LIB.\n"
+                "Build it with `cargo build --release -p igc-ffi` and set IRONGEOMETRYCONVERTER_LIB.\n"
             )
 
     def GetClassName(self):

@@ -112,7 +112,7 @@ void UIronGeometryConverterSubsystem::Initialize(FSubsystemCollectionBase& Colle
         // learns why rather than seeing nothing happen.
         UE_LOG(LogIronGeometryConverter, Warning,
             TEXT("could not load the IronGeometryConverter library from '%s'. Build it with "
-                 "`cargo build --release -p iron-ffi` and stage it into "
+                 "`cargo build --release -p igc-ffi` and stage it into "
                  "Plugins/IronGeometryConverter/ThirdParty/IronGeometryConverter/lib."), *Path);
         return;
     }

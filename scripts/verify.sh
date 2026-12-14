@@ -71,7 +71,7 @@ clippy()      { cargo clippy --workspace --all-targets -- -D warnings; }
 # which is too slow for something meant to run before every push. It is in
 # --full, not skipped.
 tests_fast()  { cargo test --workspace -- --skip conformance_holds_across_several_seeds; }
-tests_slow()  { cargo test -p iron-agent --lib conformance_holds_across_several_seeds; }
+tests_slow()  { cargo test -p igc-agent --lib conformance_holds_across_several_seeds; }
 
 # Licences, sources, wildcard versions and yanked crates. Absence of a policy is
 # what this catches, so it fails loudly rather than warning.

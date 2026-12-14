@@ -47,7 +47,7 @@ a hundred-and-fifty-byte PCD file each terminated the process:
 
 The severity is not the memory. It is that Rust **aborts** on allocation
 failure rather than returning an error, and an abort cannot be caught — so the
-`catch_unwind` in `iron-ffi` that stops a panic from crossing into C offered no
+`catch_unwind` in `igc-ffi` that stops a panic from crossing into C offered no
 protection whatsoever. In Unreal or FreeCAD, the editor disappears with the
 user's unsaved work.
 
@@ -59,7 +59,7 @@ user's unsaved work.
 Fixed in `847d376`. `format::reserve_for(declared, available)` reserves the
 smaller of what the file claims and what the remaining input could hold. Binary
 STL had always done this; the fix is that check, named and applied uniformly
-across `iron-formats` — which, as finding 8 shows, was not the same thing as
+across `igc-formats` — which, as finding 8 shows, was not the same thing as
 applying it everywhere the defect existed.
 
 Fixing it exposed a second defect underneath: with the reservation bounded, the
@@ -69,7 +69,7 @@ attacks and the measured abort message.
 
 ### 2. Unsafe code was confined by habit, not by rule — fixed
 
-All 42 `unsafe` occurrences live in `iron-ffi`, where the C ABI requires them.
+All 42 `unsafe` occurrences live in `igc-ffi`, where the C ABI requires them.
 Nothing else in the workspace had any. But nothing *prevented* a later commit
 from adding one to a parser, which is precisely where memory unsafety would be
 reachable from a hostile file.
@@ -107,7 +107,7 @@ licence entering the tree is a decision someone makes in a diff.
 
 ### 4. BLAKE3 is not a tamper seal, and is not FIPS-approved — documented, open
 
-`iron-store` uses unkeyed BLAKE3 for content addressing and corruption
+`igc-store` uses unkeyed BLAKE3 for content addressing and corruption
 detection. Two separate points, often conflated:
 
 - **Not FIPS-approved.** FIPS 180-4 (SHA-2) and FIPS 202 (SHA-3) are; BLAKE3 is
@@ -179,7 +179,7 @@ enforce.
 
 The project verified with plain `cargo clippy`, which passed. Run as
 `cargo clippy --workspace --all-targets -- -D warnings` it did not: twenty-six
-warnings across `iron-ops`, `iron-formats`, `iron-agent` and two benchmark
+warnings across `igc-ops`, `igc-formats`, `igc-agent` and two benchmark
 examples, all of them printed by the standing gate and walked past.
 
 None were security defects, which is why this is a finding about the *gate*
@@ -272,7 +272,7 @@ execution for the same reason — it reaches parsers detection would have turned
 away at the first byte, which is why it exists.
 
 Those two runs were unseeded, which understates and overstates different things.
-`cargo run -p iron-formats --example write_seeds` now writes a corpus from the
+`cargo run -p igc-formats --example write_seeds` now writes a corpus from the
 project's own exporters — 68 files, every writable format across four documents
 (triangles, quads, an open surface with no volume, a point cloud), so the
 writers' branches are all represented. IGX goes through its path-based writer,
@@ -323,8 +323,8 @@ server, the C ABI and all six plugin hosts.
 CWE-789 and CWE-400 again; ATT&CK T1204.002 into T1499.001 again.
 
 Why `847d376` missed it: that fix introduced `format::reserve_for` and applied
-it across `iron-formats`, and this reader is not in `iron-formats`. IGX is a
-container, so its parsing lives in `iron-store` and was never in the set being
+it across `igc-formats`, and this reader is not in `igc-formats`. IGX is a
+container, so its parsing lives in `igc-store` and was never in the set being
 audited. A fix applied "uniformly" across a crate is uniform across that crate
 and nowhere else, which is a good argument for a tool that does not know where
 the crate boundaries are.
@@ -449,7 +449,7 @@ indexed all three:
 panicked at ply.rs:470: index out of bounds: the len is 8 but the index is 8
 ```
 
-A panic reachable from a file is a host crash. `catch_unwind` in `iron-ffi`
+A panic reachable from a file is a host crash. `catch_unwind` in `igc-ffi`
 converts it to an error at the C boundary and nowhere else, so a Rust host dies.
 CWE-125 in shape, though Rust's bounds check turns a read out of bounds into a
 crash rather than a disclosure.
@@ -522,7 +522,7 @@ Three findings — 1, 8 and 13 — are the same defect in three crates: **a size
 input asserts about itself, handed to an allocator.** Each was found by a
 different tool reaching a different place, and each fix was applied where it was
 found. `847d376` said `reserve_for` had been applied "uniformly"; uniformly meant
-`iron-formats`, and the defect was also in `iron-store`, twice.
+`igc-formats`, and the defect was also in `igc-store`, twice.
 
 Waiting for a fourth tool to find the fourth instance is not a strategy. So
 every allocation in the workspace whose size is not a compile-time constant was
@@ -544,7 +544,7 @@ after:  837 microseconds, refused for the actual reason
 
 Worse in shape than the other three: the zero-fill is `vec![vec![0.0; n]; count]`
 — a separate heap allocation per element, half a billion of them. Now capped at
-2^24, matching the ceilings `iron-encode` already uses. Two tests: the bomb,
+2^24, matching the ceilings `igc-encode` already uses. Two tests: the bomb,
 refused in under five seconds rather than merely eventually, and an ordinary
 three-element view-less accessor still reading as zeros.
 
@@ -558,8 +558,8 @@ leaving as silence:
 | `gltf.rs` `write_glb` | a writer, sized from data we produced |
 | `ply.rs` vertex attributes | sized from positions already parsed |
 | `codec.rs` positions/indices | `bytes.len() / stride` — derived from the input |
-| `iron-geom`, `iron-ops` | sized from meshes already in memory |
-| `iron-ontology` generator | sized from the schema, not from a file |
+| `igc-geom`, `igc-ops` | sized from meshes already in memory |
+| `igc-ontology` generator | sized from the schema, not from a file |
 
 The general rule, now stated in one place: **an allocation may be sized by the
 input, never by the input's claim about itself.** Where a file genuinely carries
@@ -573,14 +573,14 @@ Findings 9 and 10 were arithmetic overflow on file-supplied values; finding 12
 was indexing one array by another's length. Having swept the allocation class in
 finding 14, the same was done for these two rather than waiting.
 
-**Arithmetic.** Multiplications on parsed counts across `iron-formats` and
-`iron-store` came to one site not already saturating: binary STL's
+**Arithmetic.** Multiplications on parsed counts across `igc-formats` and
+`igc-store` came to one site not already saturating: binary STL's
 `BINARY_HEADER + 4 + count * BINARY_TRIANGLE`, the very check that bounds the
 triangle count against the file length. On a 64-bit target it cannot overflow —
 `u32::MAX * 50` is about 2.1e11 and fits — so this is **not** a live defect here.
 It is a live defect on a 32-bit one, where the product wraps, `bytes.len() <
 expected` then passes, and the loop indexes past the end of the file.
-`iron-ffi` is a C ABI whose word size the host chooses, so "we only build
+`igc-ffi` is a C ABI whose word size the host chooses, so "we only build
 64-bit" is not a property of this code. Now saturating, which costs nothing on
 the platforms that were already safe.
 
@@ -627,7 +627,7 @@ specification. Not by a fuzzer: by reading the node walk, which recursed into
 
     thread 'main' has overflowed its stack
 
-This is worse in kind than the panics in earlier findings. `iron-ffi` wraps
+This is worse in kind than the panics in earlier findings. `igc-ffi` wraps
 every call in `catch_unwind`, so a panic reaching a plugin becomes an error the
 host can show. A stack overflow is not a panic; it cannot be caught, and it
 ends the process — which, through a plugin, is Blender, Unreal or FreeCAD, with

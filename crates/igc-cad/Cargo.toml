@@ -1,0 +1,17 @@
+[package]
+name = "igc-cad"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Apache-2.0 only, not the workspace's MIT OR Apache-2.0: the readers here are
+# ported from cadmpeg (Apache-2.0), and a derivative of Apache-2.0 code cannot
+# be offered under MIT. See NOTICE and docs/PORTING.md.
+license = "Apache-2.0"
+repository.workspace = true
+authors.workspace = true
+description = "Native CAD readers for IronGeometryConverter (IGES, ACIS and the proprietary formats), ported from cadmpeg onto the engine's own B-rep"
+
+[dependencies]
+igc-core.workspace = true
+igc-geom.workspace = true
+igc-codec.workspace = true

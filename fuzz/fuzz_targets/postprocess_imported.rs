@@ -26,12 +26,12 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use iron_core::CoordinateFrame;
-use iron_formats::postprocess::{Pipeline, Step};
-use iron_formats::{ImportContext, Registry};
+use igc_core::CoordinateFrame;
+use igc_formats::postprocess::{Pipeline, Step};
+use igc_formats::{ImportContext, Registry};
 use libfuzzer_sys::fuzz_target;
 
-/// Mirrors `Step`, so that `iron-formats` does not take an `arbitrary`
+/// Mirrors `Step`, so that `igc-formats` does not take an `arbitrary`
 /// dependency for fuzzing alone. No wildcard arm: a step added to `Step`
 /// without a line here stops this compiling rather than going unfuzzed.
 #[derive(Arbitrary, Debug, Clone, Copy)]

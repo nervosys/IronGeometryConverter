@@ -1,0 +1,21 @@
+[package]
+name = "igc-agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The agent-facing world: IronGeometryConverter's ontology, implemented over a live document"
+
+[dependencies]
+igc-core.workspace = true
+igc-geom.workspace = true
+igc-store.workspace = true
+igc-formats.workspace = true
+igc-ops.workspace = true
+igc-encode.workspace = true
+igc-ontology.workspace = true
+igc-autodiff.workspace = true
+serde = { workspace = true }
+serde_json = { workspace = true }

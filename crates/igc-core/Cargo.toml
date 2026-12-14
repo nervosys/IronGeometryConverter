@@ -1,0 +1,14 @@
+[package]
+name = "igc-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Core identifiers, units, tolerances and differentiable linear algebra for IronGeometryConverter"
+
+[dependencies]
+igc-autodiff.workspace = true
+serde = { workspace = true }
+thiserror = { workspace = true }

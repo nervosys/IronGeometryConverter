@@ -9,7 +9,7 @@
 //! What counts as a failure here:
 //!
 //! - a panic, which crosses the C ABI as an unwind that `catch_unwind` in
-//!   `iron-ffi` can catch, but which still kills a Rust host;
+//!   `igc-ffi` can catch, but which still kills a Rust host;
 //! - an abort, which nothing can catch — this is how the allocation bombs in
 //!   `847d376` killed FreeCAD and Unreal, and `overflow-checks` is on in this
 //!   profile so a wrapping size computation trips here rather than silently
@@ -21,8 +21,8 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let registry = iron_formats::Registry::with_builtins();
-    let context = iron_formats::ImportContext::default();
+    let registry = igc_formats::Registry::with_builtins();
+    let context = igc_formats::ImportContext::default();
     // The result is deliberately ignored. Refusing a file is correct behaviour,
     // so there is nothing to assert about *which* answer comes back — only that
     // one does.
