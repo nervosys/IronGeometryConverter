@@ -614,7 +614,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 [[package]]
 name = "encoding_rs"
 version = "0.8.44+ironwebcharcoding"
-source = "git+https://github.com/nervosys/IronWebCharCoding?rev=486e7a06dc656965768f8bd4224c4ff33995d200#486e7a06dc656965768f8bd4224c4ff33995d200"
+source = "git+https://github.com/nervosys/IronWebCharCoding?rev=2150afb7140331b93976f3dfe015bad562d6f981#2150afb7140331b93976f3dfe015bad562d6f981"
 dependencies = [
  "iron-webcharcoding",
 ]
@@ -841,7 +841,7 @@ dependencies = [
 [[package]]
 name = "iron-webcharcoding"
 version = "0.1.0"
-source = "git+https://github.com/nervosys/IronWebCharCoding?rev=486e7a06dc656965768f8bd4224c4ff33995d200#486e7a06dc656965768f8bd4224c4ff33995d200"
+source = "git+https://github.com/nervosys/IronWebCharCoding?rev=2150afb7140331b93976f3dfe015bad562d6f981#2150afb7140331b93976f3dfe015bad562d6f981"
 
 [[package]]
 name = "is_terminal_polyfill"
