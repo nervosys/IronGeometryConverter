@@ -16,10 +16,14 @@ use igc_core::Vec3;
 use igc_formats::{ImportContext, Importer};
 use igc_geom::{Document, GeometryRef, TessellationOptions};
 
-// What the included kit needs of the crate it sits in.
+// What the included kit needs of the crate it sits in. The file is declared
+// here rather than inside `mod pvz`, where its path would be resolved through a
+// `tests/pvz` directory that does not exist: Windows lets `..` step out of a
+// missing directory, Linux does not.
+#[path = "../../igc-cad/src/pvz/layout.rs"]
+mod pvz_layout;
 mod pvz {
-    #[path = "../../../igc-cad/src/pvz/layout.rs"]
-    pub(crate) mod layout;
+    pub(crate) use super::pvz_layout as layout;
 }
 #[path = "../../igc-cad/src/pvz/testkit.rs"]
 mod testkit;
