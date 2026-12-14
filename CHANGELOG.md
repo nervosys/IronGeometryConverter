@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may
 break the public API.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-14
 
 First release. The crates are named `igc-*`, because several `iron-*`
 names on crates.io belong to other projects; the `iron` command and the
@@ -35,5 +35,12 @@ names on crates.io belong to other projects; the `iron` command and the
   Python and .NET, all driving the engine through the C ABI.
 
 See [docs/FORMATS.md](docs/FORMATS.md) for what each format carries.
+
+Built from this repository, cadmpeg's `encoding_rs` is replaced by
+[IronWebCharCoding](https://github.com/nervosys/IronWebCharCoding), which
+builds its tables from Unicode/ICU data. Cargo does not carry that
+replacement into published crates, so a project depending on the `igc-*`
+crates from crates.io gets upstream `encoding_rs`, whose WHATWG index data is
+BSD-3-Clause, unless it applies the same `[patch.crates-io]` itself.
 
 [0.1.0]: https://github.com/nervosys/IronGeometryConverter/releases/tag/v0.1.0

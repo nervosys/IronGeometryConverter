@@ -9,4 +9,4 @@ document types, and each module's documentation names the cadmpeg files it
 follows and what it changes.
 
 This crate as a whole is licensed under the Apache License, Version 2.0;
-see LICENSE-APACHE at the root of the repository.
+see LICENSE-APACHE beside this file.
