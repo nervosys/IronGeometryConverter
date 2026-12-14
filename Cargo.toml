@@ -23,7 +23,6 @@ rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nervosys/IronGeometryConverter"
 authors = ["Nervosys"]
-description = "IronGeometryConverter: an agentic-first, fully differentiable 3D geometry storage and processing engine"
 
 [workspace.dependencies]
 iron-autodiff = { path = "crates/iron-autodiff", version = "0.1.0" }
@@ -64,4 +63,4 @@ codegen-units = 1
 # implements the same Encoding Standard with tables built from Unicode/ICU data
 # instead, and its `encoding_rs` facade stands in for it here.
 [patch.crates-io]
-encoding_rs = { git = "https://github.com/nervosys/IronWebCharCoding", rev = "486e7a06dc656965768f8bd4224c4ff33995d200" }
+encoding_rs = { git = "https://github.com/nervosys/IronWebCharCoding", rev = "2150afb7140331b93976f3dfe015bad562d6f981" }

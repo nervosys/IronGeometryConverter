@@ -753,8 +753,8 @@ impl Exporter for PlyExporter {
         let mut out = header.into_bytes();
         if self.binary {
             for p in &positions {
-                for axis in 0..3 {
-                    out.extend_from_slice(&p.c[axis].to_le_bytes());
+                for c in &p.c {
+                    out.extend_from_slice(&c.to_le_bytes());
                 }
             }
             for face in &faces {

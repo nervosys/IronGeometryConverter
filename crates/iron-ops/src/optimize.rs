@@ -292,7 +292,7 @@ where
                 continue;
             }
             let mut moved = mesh.positions[v];
-            for axis in 0..3 {
+            for (axis, coordinate) in moved.c.iter_mut().enumerate() {
                 let i = v * 3 + axis;
                 first_moment[i] = settings.beta1 * first_moment[i] + (1.0 - settings.beta1) * g[i];
                 second_moment[i] =
@@ -300,7 +300,7 @@ where
 
                 let m = first_moment[i] / bias1;
                 let v_hat = second_moment[i] / bias2;
-                moved.c[axis] -= step * m / (v_hat.sqrt() + settings.epsilon);
+                *coordinate -= step * m / (v_hat.sqrt() + settings.epsilon);
             }
 
             // Trust region, applied per vertex against its starting position.

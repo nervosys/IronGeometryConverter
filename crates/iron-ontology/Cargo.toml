@@ -11,4 +11,3 @@ description = "A machine-readable description of what IronGeometryConverter cont
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-iron-core.workspace = true

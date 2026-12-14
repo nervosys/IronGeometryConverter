@@ -168,15 +168,15 @@ pub fn encode_positions<S: Scalar>(positions: &[Vec3<S>], encoding: PositionEnco
     match encoding {
         PositionEncoding::F64 => {
             for p in positions {
-                for c in 0..3 {
-                    out.extend_from_slice(&p.c[c].value().to_le_bytes());
+                for c in &p.c {
+                    out.extend_from_slice(&c.value().to_le_bytes());
                 }
             }
         }
         PositionEncoding::F32 => {
             for p in positions {
-                for c in 0..3 {
-                    out.extend_from_slice(&(p.c[c].value() as f32).to_le_bytes());
+                for c in &p.c {
+                    out.extend_from_slice(&(c.value() as f32).to_le_bytes());
                 }
             }
         }

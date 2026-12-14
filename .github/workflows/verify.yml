@@ -35,6 +35,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Line tables only: backtraces keep their files and lines, and the linker no
+  # longer runs out of memory. With full debug info the Windows runner failed
+  # to link iron-formats' test binaries (LNK1102); the PDBs for this workspace
+  # reach tens of gigabytes.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   tests:
@@ -85,7 +91,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Two jobs, not one per core: the release profile builds each crate as a
+      # single codegen unit with thin LTO, and several of cadmpeg's codecs
+      # compiled at once exhaust the runner's memory. With one job per core the
+      # runner was shut down mid-build, twice, both times inside
+      # cadmpeg-codec-inventor and cadmpeg-codec-f3d.
       - name: Build the shared library
+        env:
+          CARGO_BUILD_JOBS: 2
         run: cargo build --release -p iron-ffi
 
       # The plugins run against the real engine with their hosts stubbed. This

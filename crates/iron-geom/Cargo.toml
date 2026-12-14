@@ -12,4 +12,3 @@ description = "Differentiable geometry representations: meshes, point clouds, NU
 iron-autodiff.workspace = true
 iron-core.workspace = true
 serde = { workspace = true }
-serde_json = { workspace = true }

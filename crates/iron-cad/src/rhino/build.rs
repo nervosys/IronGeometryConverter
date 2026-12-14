@@ -584,8 +584,8 @@ pub fn read(bytes: &[u8], name: &str) -> Result<Document<f64>> {
         fallback_faces: 0,
     };
     let mut stack = Vec::new();
-    for i in 0..arch.objects.len() {
-        if arch.objects[i]
+    for (i, object) in arch.objects.iter().enumerate() {
+        if object
             .attrs
             .as_ref()
             .is_some_and(Attrs::is_definition_member)

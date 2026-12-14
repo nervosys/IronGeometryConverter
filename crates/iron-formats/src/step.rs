@@ -2997,8 +2997,8 @@ mod tests {
         ));
         let id = a.after(&a.inverse());
         for i in 0..3 {
-            for j in 0..3 {
-                assert!((id.r[i][j] - if i == j { 1.0 } else { 0.0 }).abs() < 1e-12);
+            for (j, value) in id.r[i].iter().enumerate() {
+                assert!((value - if i == j { 1.0 } else { 0.0 }).abs() < 1e-12);
             }
             assert!(id.t[i].abs() < 1e-12);
         }
