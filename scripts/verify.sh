@@ -67,6 +67,10 @@ run() {
 # workspace accumulated lints nobody read, which is finding 6 in the audit.
 clippy()      { cargo clippy --workspace --all-targets -- -D warnings; }
 
+# rustfmt, over the workspace and the fuzz crate, which is a workspace of its
+# own. Formatting that drifts ends up in some later, unrelated diff.
+fmt()         { cargo fmt --all -- --check && cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check; }
+
 # The conformance test over several seeds takes two to four minutes on its own,
 # which is too slow for something meant to run before every push. It is in
 # --full, not skipped.
@@ -99,6 +103,7 @@ fuzz_smoke() {
 if [ "$MODE" = list ]; then
   echo "fast:"
 fi
+run fmt         "cargo fmt --check, workspace and fuzz crate"                fmt
 run clippy      "cargo clippy --workspace --all-targets -- -D warnings" clippy
 run tests       "cargo test --workspace (without the slow conformance test)"  tests_fast
 run deny        "cargo deny check — licences, sources, wildcards, yanked"      deny
