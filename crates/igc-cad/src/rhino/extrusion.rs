@@ -266,6 +266,7 @@ pub fn decode(env: &Env<'_>, class: &Class) -> R<Brep<f64>> {
                     start: vertex[end][j],
                     end: vertex[end][(j + 1) % nv],
                     curve: Some((b.curves.len() - 1) as u32),
+                    material: None,
                 });
                 ring.edges[end].push((b.edges.len() - 1) as u32);
             }
@@ -281,6 +282,7 @@ pub fn decode(env: &Env<'_>, class: &Class) -> R<Brep<f64>> {
                 start: vertex[0][j],
                 end: vertex[1][j],
                 curve: Some((b.curves.len() - 1) as u32),
+                material: None,
             });
             ring.verticals.push((b.edges.len() - 1) as u32);
         }

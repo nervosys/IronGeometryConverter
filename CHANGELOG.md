@@ -5,6 +5,33 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may
 break the public API.
 
+## [Unreleased]
+
+### Breaking
+
+- `igc_geom::brep::BrepEdge` has a new field, `material: Option<u32>`: the
+  edge's colour, as an index into the document's material table, like
+  `Face::material`. Code that builds a `BrepEdge` with a struct literal adds
+  `material: None`. Serialised B-reps without the field still read.
+- `igc_formats::step::Arg` has a new variant, `Typed(name, value)`, for typed
+  values such as `LENGTH_MEASURE(1.5)`. `Arg::as_number` reads through it.
+
+### Fixed
+
+- The STEP reader lost every argument after a typed value: the value's `)`
+  closed the list it was in. A `CURVE_STYLE` lost its colour that way, and so
+  did any entity with a measure before its last argument.
+
+### Added
+
+- STEP curve colours (`CURVE_STYLE`) now reach the B-rep's edges, most specific
+  first, as OCCT's XCAF and F3D apply them: an edge's own colour, then its
+  face's, shell's, solid's and representation's.
+- A STEP file of several products with no assembly over them reads as one
+  named scene node per product, each with its own B-rep, rather than one B-rep
+  named after the file. A file of one product reads as before, and so do
+  products that share a solid, which would otherwise be drawn twice.
+
 ## [0.1.0] - 2026-12-14
 
 First release. The crates are named `igc-*`, because several `iron-*`

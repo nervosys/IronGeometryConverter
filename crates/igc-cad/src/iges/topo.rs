@@ -570,6 +570,7 @@ impl Builder {
             start: a,
             end: b,
             curve: Some(ci),
+            material: None,
         });
         let edge = (self.brep.edges.len() - 1) as u32;
         self.shared
@@ -726,6 +727,7 @@ impl Builder {
             start: va,
             end: vb,
             curve: Some(ci),
+            material: None,
         });
         let idx = (self.brep.edges.len() - 1) as u32;
         self.edge_of.insert((list, index), idx);

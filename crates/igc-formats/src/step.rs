@@ -47,6 +47,9 @@ pub enum Arg {
     Null,
     /// `*` — a value derived from a supertype.
     Derived,
+    /// `LENGTH_MEASURE(1.5)` — a value with the name of its type, where the type
+    /// alone does not say which one it is, as in a `CURVE_STYLE`'s width.
+    Typed(String, Box<Arg>),
 }
 
 impl Arg {
@@ -57,9 +60,11 @@ impl Arg {
         }
     }
 
+    /// The number, including one a typed value such as `LENGTH_MEASURE(1.5)` holds.
     pub fn as_number(&self) -> Option<f64> {
         match self {
             Self::Number(v) => Some(*v),
+            Self::Typed(_, value) => value.as_number(),
             _ => None,
         }
     }
@@ -421,6 +426,15 @@ fn skip_trivia(bytes: &[u8], mut at: usize) -> usize {
     at
 }
 
+/// Where a keyword starting at `at` ends: letters, digits and underscores.
+fn keyword_end(bytes: &[u8], at: usize) -> usize {
+    let mut end = at;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    end
+}
+
 /// Parse a parenthesised argument list starting at the `(`.
 fn parse_list(text: &str, at: usize, depth: usize) -> Result<(Vec<Arg>, usize)> {
     let bytes = text.as_bytes();
@@ -511,6 +525,26 @@ fn parse_list(text: &str, at: usize, depth: usize) -> Result<(Vec<Arg>, usize)> 
                 out.push(Arg::Derived);
                 cursor += 1;
             }
+            // A typed value, `LENGTH_MEASURE(1.5)`: a keyword and one parameter in
+            // brackets. Read as a token, its `)` would close the list it is in and
+            // drop every argument after it.
+            b'A'..=b'Z' | b'a'..=b'z'
+                if {
+                    let end = keyword_end(bytes, cursor);
+                    bytes.get(skip_trivia(bytes, end)) == Some(&b'(')
+                } =>
+            {
+                let end = keyword_end(bytes, cursor);
+                let name = text[cursor..end].to_string();
+                let (mut inner, next) = parse_list(text, skip_trivia(bytes, end), depth + 1)?;
+                let value = if inner.len() == 1 {
+                    inner.remove(0)
+                } else {
+                    Arg::List(inner)
+                };
+                out.push(Arg::Typed(name, Box::new(value)));
+                cursor = next;
+            }
             _ => {
                 let start = cursor;
                 while cursor < bytes.len()
@@ -522,7 +556,6 @@ fn parse_list(text: &str, at: usize, depth: usize) -> Result<(Vec<Arg>, usize)> 
                 let token = text[start..cursor].trim();
                 match token.parse::<f64>() {
                     Ok(v) => out.push(Arg::Number(v)),
-                    // A typed value like `LENGTH_MEASURE(1.0)` — keep the name.
                     Err(_) => out.push(Arg::Enum(token.to_string())),
                 }
             }
@@ -592,8 +625,9 @@ impl Importer for StepImporter {
             );
         }
 
-        // A file with a product structure puts each body where its assembly says;
-        // one without is a single B-rep at the origin. Faces that no solid of the
+        // A file with a product structure puts each body where its assembly says,
+        // and one of several separate products keeps each as a named node; one
+        // with neither is a single B-rep at the origin. Faces that no solid of the
         // structure owns are still read, so nothing a file contains is dropped.
         let structure = ProductStructure::scan(&file);
         let covered = match structure.plan() {
@@ -858,10 +892,15 @@ impl BrepBuilder<'_> {
             self.brep.curves.push(c);
             (self.brep.curves.len() - 1) as u32
         });
+        let material = match self.paint.as_deref_mut() {
+            Some(paint) => paint.edge.get(&id).copied().map(|c| paint.material(c)),
+            None => None,
+        };
         self.brep.edges.push(BrepEdge {
             start,
             end,
             curve: curve_index,
+            material,
         });
         Some((self.brep.edges.len() - 1) as u32)
     }
@@ -1800,7 +1839,25 @@ impl<'a> ProductStructure<'a> {
         }
         let has_structure = plan.nodes.iter().any(|n| n.parent.is_some());
         let has_solids = plan.nodes.iter().any(|n| n.shape.is_some());
-        (has_structure && has_solids).then_some(plan)
+        // Several products with shapes and no assembly over them are parts side by
+        // side, each kept as its own named node, as OCCT and F3D keep each label.
+        // Only when no solid belongs to two of them, though: products sharing a
+        // body would draw it twice where the single B-rep draws it once.
+        let separate_parts = || {
+            let roots: Vec<usize> = plan
+                .nodes
+                .iter()
+                .filter(|n| n.parent.is_none())
+                .filter_map(|n| n.shape)
+                .collect();
+            let mut solids = std::collections::BTreeSet::new();
+            roots.len() > 1
+                && roots
+                    .iter()
+                    .flat_map(|s| &plan.shapes[*s])
+                    .all(|solid| solids.insert(*solid))
+        };
+        ((has_structure || separate_parts()) && has_solids).then_some(plan)
     }
 
     /// The shape and the children of a part, worked out on its first visit.
@@ -2035,10 +2092,17 @@ type Rgba = [f32; 4];
 /// `FILL_AREA_STYLE_COLOUR` > a colour. The item can be a face, a shell, a solid, or
 /// a whole shape representation, and the most specific one wins: a face's own colour
 /// beats its shell's, which beats its solid's, which beats the representation's.
+///
+/// Curves are coloured separately, by a `CURVE_STYLE` in the same style lists, and
+/// the same way down to the edges: an edge's own colour, then its face's, its
+/// shell's, its solid's and the representation's. That is what OCCT's XCAF and F3D
+/// do with a shape's curve colour.
 #[derive(Default)]
 struct Paint {
     /// Colour of each `ADVANCED_FACE` / `FACE_SURFACE`.
     face: BTreeMap<u64, Rgba>,
+    /// Curve colour of each `EDGE_CURVE`.
+    edge: BTreeMap<u64, Rgba>,
     /// Colour of each solid (or the representation holding it), for the solids read
     /// as meshes, which have no faces of their own to carry one.
     solid: BTreeMap<u64, Rgba>,
@@ -2190,6 +2254,73 @@ fn styled_colour(file: &StepFile, styles: &Arg) -> Option<Rgba> {
     back
 }
 
+/// The colour a `STYLED_ITEM`'s style list gives the curves of its item, if any:
+/// the first `CURVE_STYLE` colour among its presentation style assignments.
+fn styled_curve_colour(file: &StepFile, styles: &Arg) -> Option<Rgba> {
+    for assignment in styles.refs() {
+        let Some(a) = file.get(assignment) else {
+            continue;
+        };
+        for style in a.arg(0).map(Arg::refs).unwrap_or_default() {
+            // CURVE_STYLE(name, font, width, colour).
+            let colour = file
+                .expect(style, "CURVE_STYLE")
+                .and_then(|c| c.arg(3))
+                .and_then(Arg::as_ref)
+                .and_then(|c| colour_of(file, c));
+            if let Some([r, g, b]) = colour {
+                return Some([r, g, b, 1.0]);
+            }
+        }
+    }
+    None
+}
+
+/// The `EDGE_CURVE`s bounding a face, through its bounds' `EDGE_LOOP`s.
+fn edges_of_face(file: &StepFile, face: u64) -> Vec<u64> {
+    let mut edges = Vec::new();
+    let bounds = file
+        .get(face)
+        .and_then(|f| f.arg(1))
+        .map(Arg::refs)
+        .unwrap_or_default();
+    for bound in bounds {
+        // FACE_BOUND(name, loop, orientation), or FACE_OUTER_BOUND.
+        let Some(edge_loop) = file
+            .get(bound)
+            .and_then(|b| b.arg(1))
+            .and_then(Arg::as_ref)
+            .and_then(|l| file.expect(l, "EDGE_LOOP"))
+        else {
+            continue;
+        };
+        for oriented in edge_loop.arg(1).map(Arg::refs).unwrap_or_default() {
+            // ORIENTED_EDGE(name, *, *, edge, orientation).
+            if let Some(edge) = file
+                .expect(oriented, "ORIENTED_EDGE")
+                .and_then(|o| o.arg(3))
+                .and_then(Arg::as_ref)
+            {
+                edges.push(edge);
+            }
+        }
+    }
+    edges
+}
+
+/// Keep only the styled item that counts for each item: the last in file order,
+/// with an overriding one after the plain ones of its rank.
+fn last_style_per_item(styled: &mut Vec<(u8, bool, u64, Rgba)>) {
+    // A stable sort keeps file order within a rank, so the last styled item
+    // naming a target is the one that counts; the others are dropped here, so
+    // that a thousand styles on one large target cost one expansion.
+    styled.sort_by_key(|(rank, overriding, ..)| (*rank, *overriding));
+    let mut seen = std::collections::BTreeSet::new();
+    styled.reverse();
+    styled.retain(|(_, _, item, _)| seen.insert(*item));
+    styled.reverse();
+}
+
 /// The faces under an item that carries geometry: a face, a shell or a solid.
 fn faces_under(file: &StepFile, id: u64) -> Vec<u64> {
     let Some(e) = file.get(id) else {
@@ -2211,6 +2342,8 @@ impl Paint {
         // overriding styled item after the plain ones of its rank, so later writes
         // win.
         let mut styled: Vec<(u8, bool, u64, Rgba)> = Vec::new();
+        // The same for curve colours, with rank 4 for an edge.
+        let mut curves: Vec<(u8, bool, u64, Rgba)> = Vec::new();
         for e in file.entities.values() {
             let overriding = match e.kind.as_str() {
                 "STYLED_ITEM" => false,
@@ -2218,32 +2351,39 @@ impl Paint {
                 _ => continue,
             };
             // STYLED_ITEM(name, (styles), item).
-            let (Some(styles), Some(item)) = (e.arg(1), e.arg(2).and_then(Arg::as_ref)) else {
-                continue;
-            };
-            let Some(colour) = styled_colour(file, styles) else {
+            let (Some(styles), Some(mut item)) = (e.arg(1), e.arg(2).and_then(Arg::as_ref)) else {
                 continue;
             };
             let Some(target) = file.get(item) else {
                 continue;
             };
             let rank = match target.kind.as_str() {
+                "EDGE_CURVE" => 4,
+                // ORIENTED_EDGE(name, *, *, edge, orientation) stands for its edge.
+                "ORIENTED_EDGE" => match target.arg(3).and_then(Arg::as_ref) {
+                    Some(edge) => {
+                        item = edge;
+                        4
+                    }
+                    None => continue,
+                },
                 "ADVANCED_FACE" | "FACE_SURFACE" => 3,
                 "CLOSED_SHELL" | "OPEN_SHELL" => 2,
                 k if SOLID_KINDS.contains(&k) => 1,
                 k if k.contains("REPRESENTATION") => 0,
                 _ => continue,
             };
-            styled.push((rank, overriding, item, colour));
+            if rank < 4
+                && let Some(colour) = styled_colour(file, styles)
+            {
+                styled.push((rank, overriding, item, colour));
+            }
+            if let Some(colour) = styled_curve_colour(file, styles) {
+                curves.push((rank, overriding, item, colour));
+            }
         }
-        // A stable sort keeps file order within a rank, so the last styled item
-        // naming a target is the one that counts; the others are dropped here, so
-        // that a thousand styles on one large target cost one expansion.
-        styled.sort_by_key(|(rank, overriding, ..)| (*rank, *overriding));
-        let mut seen = std::collections::BTreeSet::new();
-        styled.reverse();
-        styled.retain(|(_, _, item, _)| seen.insert(*item));
-        styled.reverse();
+        last_style_per_item(&mut styled);
+        last_style_per_item(&mut curves);
 
         let mut paint = Self {
             base,
@@ -2289,6 +2429,35 @@ impl Paint {
         for (id, colour) in shell.iter().chain(&paint.solid).chain(&loose) {
             for face in faces_under(file, *id) {
                 paint.face.entry(face).or_insert(*colour);
+            }
+        }
+
+        // Curve colours, most specific first, each reaching only the edges nothing
+        // more specific has coloured. Within a rank, items go in entity order, so
+        // an edge between two faces with different curve colours takes the colour
+        // of the face written first.
+        curves.sort_by_key(|(rank, _, item, _)| (std::cmp::Reverse(*rank), *item));
+        for (rank, _, item, colour) in curves {
+            let faces = match rank {
+                4 => {
+                    paint.edge.entry(item).or_insert(colour);
+                    continue;
+                }
+                // A representation stands for the items it lists.
+                0 => file
+                    .get(item)
+                    .and_then(|r| r.arg(1))
+                    .map(Arg::refs)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .flat_map(|i| faces_under(file, i))
+                    .collect(),
+                _ => faces_under(file, item),
+            };
+            for face in faces {
+                for edge in edges_of_face(file, face) {
+                    paint.edge.entry(edge).or_insert(colour);
+                }
             }
         }
         paint
@@ -2920,6 +3089,115 @@ mod tests {
         assert_eq!(doc.scene.nodes[1].geometry, doc.scene.nodes[2].geometry);
     }
 
+    /// Two products side by side, each with its own square solid, and no
+    /// assembly over them. `shared` has both products' representations list the
+    /// first solid.
+    fn two_separate_products(shared: bool) -> String {
+        let first = two_instances();
+        let body: String = first
+            .split("DATA;\n")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .filter(|l| {
+                l.split(" = ")
+                    .next()
+                    .and_then(|id| id.trim_start_matches('#').parse::<u64>().ok())
+                    .is_some_and(|id| (100..=161).contains(&id))
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let moved = shift_ids(&body, 500);
+        let second_solid = if shared { 161 } else { 661 };
+        let structure = format!(
+            "#1 = PRODUCT('Left','Left','',());\n\
+             #2 = PRODUCT_DEFINITION_FORMATION('','',#1);\n\
+             #3 = PRODUCT_DEFINITION('design','',#2,$);\n\
+             #4 = PRODUCT('Right','Right','',());\n\
+             #5 = PRODUCT_DEFINITION_FORMATION('','',#4);\n\
+             #6 = PRODUCT_DEFINITION('design','',#5,$);\n\
+             #9 = GEOMETRIC_REPRESENTATION_CONTEXT(3);\n\
+             #10 = PRODUCT_DEFINITION_SHAPE('','',#3);\n\
+             #11 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#161),#9);\n\
+             #12 = SHAPE_DEFINITION_REPRESENTATION(#10,#11);\n\
+             #13 = PRODUCT_DEFINITION_SHAPE('','',#6);\n\
+             #14 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{second_solid}),#9);\n\
+             #15 = SHAPE_DEFINITION_REPRESENTATION(#13,#14);\n"
+        );
+        wrap(&format!("{body}{moved}{structure}"))
+    }
+
+    /// Every `#id` in `text` moved up by `by`.
+    fn shift_ids(text: &str, by: u64) -> String {
+        let mut out = String::new();
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            out.push(c);
+            if c == '#' {
+                let mut digits = String::new();
+                while let Some(d) = chars.peek().filter(|d| d.is_ascii_digit()) {
+                    digits.push(*d);
+                    chars.next();
+                }
+                out += &(digits.parse::<u64>().unwrap() + by).to_string();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn separate_products_are_separate_named_nodes() {
+        let doc = StepImporter
+            .read(
+                two_separate_products(false).as_bytes(),
+                &ImportContext::default(),
+            )
+            .unwrap();
+        let names: Vec<&str> = doc.scene.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["Left", "Right"], "{names:?}");
+        assert_eq!(doc.breps.len(), 2);
+        assert_ne!(doc.scene.nodes[0].geometry, doc.scene.nodes[1].geometry);
+        assert!(doc.scene.nodes.iter().all(|n| n.parent.is_none()));
+    }
+
+    #[test]
+    fn separate_products_sharing_a_solid_stay_one_brep() {
+        // Two nodes would draw the shared solid twice.
+        let doc = StepImporter
+            .read(
+                two_separate_products(true).as_bytes(),
+                &ImportContext::default(),
+            )
+            .unwrap();
+        assert_eq!(doc.scene.nodes.len(), 1);
+        assert_eq!(doc.breps.len(), 1);
+        // The shared solid's face once, and the unlisted second body's.
+        assert_eq!(doc.breps[0].faces.len(), 2);
+    }
+
+    #[test]
+    fn a_curve_colour_becomes_a_material_on_the_edges() {
+        let text = two_separate_products(false).replace(
+            "ENDSEC;\nEND-ISO",
+            &format!(
+                "{}ENDSEC;\nEND-ISO",
+                curve_styled(900, 661, "COLOUR_RGB('',1.,0.,0.)")
+            ),
+        );
+        let doc = StepImporter
+            .read(text.as_bytes(), &ImportContext::default())
+            .unwrap();
+        assert_eq!(doc.materials.len(), 1);
+        assert_eq!(doc.materials[0].name, "#FF0000");
+        let right = doc.breps.iter().find(|b| b.name == "Right").unwrap();
+        let left = doc.breps.iter().find(|b| b.name == "Left").unwrap();
+        assert_eq!(right.edges.len(), 4);
+        assert!(right.edges.iter().all(|e| e.material == Some(0)));
+        assert!(left.edges.iter().all(|e| e.material.is_none()));
+        // A curve colour is not a face colour.
+        assert!(right.faces.iter().all(|f| f.material.is_none()));
+    }
+
     #[test]
     fn a_product_structure_with_a_cycle_does_not_loop() {
         let text = two_instances().replace(
@@ -3241,6 +3519,130 @@ mod tests {
         let a = paint.material([0.0, -0.0, 1.0, 1.0]);
         let b = paint.material([0.0, 0.0, 1.0, 1.0]);
         assert_eq!(a, b);
+    }
+
+    /// A curve style giving `item`'s curves the colour `colour` (a colour entity's
+    /// text), using ids `n..=n + 4`; the styled item is `#(n + 4)`.
+    fn curve_styled(n: u64, item: u64, colour: &str) -> String {
+        format!(
+            "#{n} = {colour};\n\
+             #{} = DRAUGHTING_PRE_DEFINED_CURVE_FONT('continuous');\n\
+             #{} = CURVE_STYLE('',#{},POSITIVE_LENGTH_MEASURE(0.1),#{n});\n\
+             #{} = PRESENTATION_STYLE_ASSIGNMENT((#{}));\n\
+             #{} = STYLED_ITEM('color',(#{}),#{item});\n",
+            n + 1,
+            n + 2,
+            n + 1,
+            n + 3,
+            n + 2,
+            n + 4,
+            n + 3,
+        )
+    }
+
+    /// Three faces in one shell in one solid. Faces 1 and 2 share edge 63.
+    const THREE_FACES: &str = "#61 = EDGE_CURVE('',$,$,$,.T.);\n\
+         #62 = EDGE_CURVE('',$,$,$,.T.);\n\
+         #63 = EDGE_CURVE('',$,$,$,.T.);\n\
+         #64 = EDGE_CURVE('',$,$,$,.T.);\n\
+         #71 = ORIENTED_EDGE('',*,*,#61,.T.);\n\
+         #72 = ORIENTED_EDGE('',*,*,#63,.T.);\n\
+         #73 = ORIENTED_EDGE('',*,*,#62,.T.);\n\
+         #74 = ORIENTED_EDGE('',*,*,#63,.F.);\n\
+         #75 = ORIENTED_EDGE('',*,*,#64,.T.);\n\
+         #81 = EDGE_LOOP('',(#71,#72));\n\
+         #82 = EDGE_LOOP('',(#73,#74));\n\
+         #83 = EDGE_LOOP('',(#75));\n\
+         #91 = FACE_OUTER_BOUND('',#81,.T.);\n\
+         #92 = FACE_BOUND('',#82,.T.);\n\
+         #93 = FACE_OUTER_BOUND('',#83,.T.);\n\
+         #1 = ADVANCED_FACE('',(#91),$,.T.);\n\
+         #2 = ADVANCED_FACE('',(#92),$,.T.);\n\
+         #6 = ADVANCED_FACE('',(#93),$,.T.);\n\
+         #3 = CLOSED_SHELL('',(#1,#2,#6));\n\
+         #4 = MANIFOLD_SOLID_BREP('',#3);\n";
+
+    #[test]
+    fn a_typed_value_keeps_the_arguments_after_it() {
+        let file = parse(&wrap(
+            "#1 = CURVE_STYLE('',#2,POSITIVE_LENGTH_MEASURE(0.1),#3);\n\
+             #4 = X(LENGTH_MEASURE ( 2.5 ),(A(1.),B((#5,#6))),.T.);\n",
+        ))
+        .unwrap();
+        let style = file.get(1).unwrap();
+        assert_eq!(style.args.len(), 4);
+        assert_eq!(style.arg(2).and_then(Arg::as_number), Some(0.1));
+        assert_eq!(style.arg(3).and_then(Arg::as_ref), Some(3));
+        let x = file.get(4).unwrap();
+        assert_eq!(
+            x.arg(0),
+            Some(&Arg::Typed(
+                "LENGTH_MEASURE".into(),
+                Box::new(Arg::Number(2.5))
+            ))
+        );
+        assert_eq!(
+            x.arg(1),
+            Some(&Arg::List(vec![
+                Arg::Typed("A".into(), Box::new(Arg::Number(1.0))),
+                Arg::Typed(
+                    "B".into(),
+                    Box::new(Arg::List(vec![Arg::Ref(5), Arg::Ref(6)]))
+                ),
+            ]))
+        );
+        assert_eq!(x.arg(2), Some(&Arg::Enum("T".into())));
+    }
+
+    #[test]
+    fn the_most_specific_curve_colour_reaches_each_edge() {
+        let mut text = String::from(THREE_FACES);
+        // Written in the reverse of the order they apply in.
+        text += &curve_styled(200, 4, "DRAUGHTING_PRE_DEFINED_COLOUR('red')");
+        text += &curve_styled(210, 2, "COLOUR_RGB('',0.,0.,1.)");
+        text += &curve_styled(220, 1, "DRAUGHTING_PRE_DEFINED_COLOUR('green')");
+        text += &curve_styled(230, 72, "DRAUGHTING_PRE_DEFINED_COLOUR('yellow')");
+        let file = parse(&wrap(&text)).unwrap();
+        let paint = Paint::read(&file, 0);
+        let (red, green, blue) = (
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0, 1.0],
+        );
+        // Edge 61 is face 1's alone, so green.
+        assert_eq!(paint.edge[&61], green);
+        // Edge 62 is face 2's alone, so blue.
+        assert_eq!(paint.edge[&62], blue);
+        // Edge 63 has its own colour, through the oriented edge #72 that uses it.
+        assert_eq!(paint.edge[&63], [1.0, 1.0, 0.0, 1.0]);
+        // Edge 64 is on face 6, which has no colour, so it takes the solid's.
+        assert_eq!(paint.edge[&64], red);
+        // Curve styles colour no faces.
+        assert!(paint.face.is_empty() && paint.solid.is_empty());
+
+        // Without its own colour, the edge two faces share takes the colour of
+        // the face written first, whichever style comes first in the file.
+        let text = text.replace("),#72);", "),#999);");
+        let paint = Paint::read(&parse(&wrap(&text)).unwrap(), 0);
+        assert_eq!(paint.edge[&63], green);
+    }
+
+    #[test]
+    fn one_style_assignment_can_colour_both_the_faces_and_the_curves() {
+        // As OCCT writes a shape colour that applies to both: one assignment
+        // holding a surface style usage and a curve style.
+        let mut text = String::from(THREE_FACES);
+        text += &styled(300, 4, "COLOUR_RGB('',1.,0.,0.)", false);
+        text += "#320 = COLOUR_RGB('',0.,0.,1.);\n\
+                 #321 = DRAUGHTING_PRE_DEFINED_CURVE_FONT('continuous');\n\
+                 #322 = CURVE_STYLE('',#321,POSITIVE_LENGTH_MEASURE(0.1),#320);\n";
+        let text = text.replace(
+            "#306 = PRESENTATION_STYLE_ASSIGNMENT((#305));",
+            "#306 = PRESENTATION_STYLE_ASSIGNMENT((#305,#322));",
+        );
+        let paint = Paint::read(&parse(&wrap(&text)).unwrap(), 0);
+        assert_eq!(paint.face[&1], [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(paint.edge[&61], [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]

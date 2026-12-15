@@ -361,7 +361,12 @@ impl Writer<'_> {
             self.brep.curves.push(curve);
             u32::try_from(self.brep.curves.len() - 1).unwrap_or(u32::MAX)
         });
-        self.brep.edges.push(BrepEdge { start, end, curve });
+        self.brep.edges.push(BrepEdge {
+            start,
+            end,
+            curve,
+            material: None,
+        });
         let index = u32::try_from(self.brep.edges.len() - 1).unwrap_or(u32::MAX);
         self.edge_of.insert(written, index);
         index
@@ -385,6 +390,7 @@ impl Writer<'_> {
             start,
             end,
             curve: Some(curve),
+            material: None,
         });
         u32::try_from(self.brep.edges.len() - 1).ok()
     }
@@ -575,6 +581,7 @@ impl Writer<'_> {
                     start: end,
                     end: start,
                     curve: Some(curve),
+                    material: None,
                 });
                 closed.push(EdgeUse {
                     edge: u32::try_from(self.brep.edges.len() - 1).unwrap_or(u32::MAX),
@@ -816,7 +823,12 @@ fn face_brep(brep: &Brep<f64>, face_index: usize) -> Brep<f64> {
                     mini.curves.push(brep.curves[c as usize].clone());
                     (mini.curves.len() - 1) as u32
                 });
-                mini.edges.push(BrepEdge { start, end, curve });
+                mini.edges.push(BrepEdge {
+                    start,
+                    end,
+                    curve,
+                    material: None,
+                });
                 (mini.edges.len() - 1) as u32
             });
             uses.push(EdgeUse {

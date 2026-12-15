@@ -385,6 +385,7 @@ impl Ctx<'_> {
             start: v0 as u32,
             end: v1 as u32,
             curve: Some(curve),
+            material: None,
         });
         let id = (self.brep.edges.len() - 1) as u32;
         if let Some(slot) = self.edge_built.get_mut(i) {
@@ -492,6 +493,7 @@ impl Ctx<'_> {
             start: a,
             end: b,
             curve: Some(curve),
+            material: None,
         });
         (self.brep.edges.len() - 1) as u32
     }
