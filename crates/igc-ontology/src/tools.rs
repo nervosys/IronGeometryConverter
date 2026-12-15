@@ -157,7 +157,10 @@ pub fn tool(def: &OperationDef) -> Json {
                 map.insert("description".into(), json!(param.description));
             }
             if let Some(default) = &param.default {
-                map.insert("default".into(), serde_json::to_value(default).unwrap_or(Json::Null));
+                map.insert(
+                    "default".into(),
+                    serde_json::to_value(default).unwrap_or(Json::Null),
+                );
             }
         }
         properties.insert(param.name.clone(), schema);
@@ -303,7 +306,10 @@ mod tests {
         assert!(description.contains("count(mesh) >= 2"), "{description}");
         assert!(description.contains("creates 1 mesh"), "{description}");
         assert!(description.contains("destroys 2 mesh"), "{description}");
-        assert!(description.contains("the id of the merged mesh"), "{description}");
+        assert!(
+            description.contains("the id of the merged mesh"),
+            "{description}"
+        );
         assert!(description.contains("can be undone"), "{description}");
     }
 
@@ -330,7 +336,12 @@ mod tests {
         assert_eq!(document["name"], json!("geometry"));
         assert_eq!(document["tools"].as_array().unwrap().len(), 2);
         assert_eq!(document["concepts"][0]["id"], json!("mesh"));
-        assert!(document["notes"]["units"].as_str().unwrap().contains("unit"));
+        assert!(
+            document["notes"]["units"]
+                .as_str()
+                .unwrap()
+                .contains("unit")
+        );
         // And is valid JSON end to end.
         let text = serde_json::to_string(&document).unwrap();
         assert!(serde_json::from_str::<Json>(&text).is_ok());

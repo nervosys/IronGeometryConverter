@@ -47,12 +47,24 @@ fn main() {
     // carries one triangle never exercises the other.
     let documents: Vec<(&str, Document<f64>)> = vec![
         // Triangles, and the smallest closed solid the writers will produce.
-        ("box", mesh_document(primitives::box_mesh::<f64>(Vec3::new(1.0, 2.0, 3.0)))),
+        (
+            "box",
+            mesh_document(primitives::box_mesh::<f64>(Vec3::new(1.0, 2.0, 3.0))),
+        ),
         // Quads, so the writers that special-case face arity take that branch.
-        ("quads", mesh_document(primitives::box_quads::<f64>(Vec3::splat(1.0)))),
+        (
+            "quads",
+            mesh_document(primitives::box_quads::<f64>(Vec3::splat(1.0))),
+        ),
         // An open surface: no volume, which several writers treat differently.
-        ("plane", mesh_document(primitives::plane_mesh::<f64>(2.0, 2.0, 3, 3))),
-        ("sphere", mesh_document(primitives::sphere_mesh::<f64>(1.0, 12, 8))),
+        (
+            "plane",
+            mesh_document(primitives::plane_mesh::<f64>(2.0, 2.0, 3, 3)),
+        ),
+        (
+            "sphere",
+            mesh_document(primitives::sphere_mesh::<f64>(1.0, 12, 8)),
+        ),
         ("cloud", cloud_document()),
     ];
 
@@ -129,7 +141,10 @@ fn main() {
         }
     }
 
-    println!("\n{written} seeds written to {}, {skipped} combinations skipped", directory.display());
+    println!(
+        "\n{written} seeds written to {}, {skipped} combinations skipped",
+        directory.display()
+    );
 
     // A silent success that produced nothing is the failure mode worth guarding
     // against: it would leave the corpus empty and the fuzzing looking done.

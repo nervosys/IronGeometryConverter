@@ -116,21 +116,9 @@ impl<S: Scalar> Quat<S> {
         let (xy, xz, yz) = (x * y, x * z, y * z);
         let (wx, wy, wz) = (w * x, w * y, w * z);
         Mat3::from_columns(
-            Vec3::new(
-                S::ONE - two * (yy + zz),
-                two * (xy + wz),
-                two * (xz - wy),
-            ),
-            Vec3::new(
-                two * (xy - wz),
-                S::ONE - two * (xx + zz),
-                two * (yz + wx),
-            ),
-            Vec3::new(
-                two * (xz + wy),
-                two * (yz - wx),
-                S::ONE - two * (xx + yy),
-            ),
+            Vec3::new(S::ONE - two * (yy + zz), two * (xy + wz), two * (xz - wy)),
+            Vec3::new(two * (xy - wz), S::ONE - two * (xx + zz), two * (yz + wx)),
+            Vec3::new(two * (xz + wy), two * (yz - wx), S::ONE - two * (xx + yy)),
         )
     }
 
@@ -304,11 +292,7 @@ mod tests {
     fn rotation_by_quaternion_and_by_matrix_agree() {
         let q = Quat::from_axis_angle(Vec3::<f64>::new(1.0, 2.0, 3.0), 0.9);
         let m = q.to_mat3();
-        for v in [
-            Vec3::unit_x(),
-            Vec3::unit_y(),
-            Vec3::new(-2.0, 0.5, 7.0),
-        ] {
+        for v in [Vec3::unit_x(), Vec3::unit_y(), Vec3::new(-2.0, 0.5, 7.0)] {
             approx(q.rotate(v), m.transform(v));
         }
     }
@@ -326,7 +310,10 @@ mod tests {
             let q = Quat::from_axis_angle(axis, PI);
             let back = Quat::from_mat3(q.to_mat3());
             // q and -q denote the same rotation, so compare their action.
-            approx(back.rotate(Vec3::new(1.0, 2.0, 3.0)), q.rotate(Vec3::new(1.0, 2.0, 3.0)));
+            approx(
+                back.rotate(Vec3::new(1.0, 2.0, 3.0)),
+                q.rotate(Vec3::new(1.0, 2.0, 3.0)),
+            );
         }
     }
 

@@ -66,7 +66,13 @@ pub fn handle_message(world: &mut GeometryWorld, message: &Json) -> Option<Json>
         // A notification. Nothing may be written in reply, including an error
         // for one this server does not recognise.
         None => {
-            notify(world, message.get("method").and_then(Json::as_str).unwrap_or_default());
+            notify(
+                world,
+                message
+                    .get("method")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default(),
+            );
             None
         }
         // MCP forbids a null id, and accepting one would make a malformed
@@ -121,7 +127,11 @@ pub fn handle(world: &mut GeometryWorld, request: &Json) -> Json {
         "tools/call" => {
             let params = request.get("params").cloned().unwrap_or(Json::Null);
             let Some(name) = params.get("name").and_then(Json::as_str) else {
-                return error(id, -32602, "`params.name` is required and must name an operation");
+                return error(
+                    id,
+                    -32602,
+                    "`params.name` is required and must name an operation",
+                );
             };
             let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
             match to_action(name, &arguments) {
@@ -213,11 +223,11 @@ pub fn to_action(name: &str, arguments: &Json) -> Result<Action, String> {
         return Err("`arguments` must be an object".into());
     };
     for (key, value) in object {
-        action
-            .args
-            .insert(key.clone(), from_json(value).ok_or_else(|| {
-                format!("argument `{key}` is not a value this engine can accept")
-            })?);
+        action.args.insert(
+            key.clone(),
+            from_json(value)
+                .ok_or_else(|| format!("argument `{key}` is not a value this engine can accept"))?,
+        );
     }
     Ok(action)
 }
@@ -297,12 +307,7 @@ fn outcome_to_json(outcome: Outcome) -> Json {
 fn data_to_json(data: &BTreeMap<String, Value>) -> Json {
     Json::Object(
         data.iter()
-            .map(|(k, v)| {
-                (
-                    k.clone(),
-                    serde_json::to_value(v).unwrap_or(Json::Null),
-                )
-            })
+            .map(|(k, v)| (k.clone(), serde_json::to_value(v).unwrap_or(Json::Null)))
             .collect(),
     )
 }
@@ -311,7 +316,11 @@ fn data_to_json(data: &BTreeMap<String, Value>) -> Json {
 ///
 /// A malformed line gets an error response rather than ending the session: an
 /// agent that sends one bad request should be told so and allowed to continue.
-pub fn serve(world: &mut GeometryWorld, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+pub fn serve(
+    world: &mut GeometryWorld,
+    input: impl BufRead,
+    mut output: impl Write,
+) -> std::io::Result<()> {
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -389,7 +398,12 @@ mod tests {
         assert!(result["capabilities"].get("resources").is_none());
         assert!(result["capabilities"].get("prompts").is_none());
         // The field meant for telling a model how to use the server.
-        assert!(result["instructions"].as_str().unwrap().contains("geometry"));
+        assert!(
+            result["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("geometry")
+        );
     }
 
     #[test]
@@ -568,7 +582,11 @@ mod tests {
     #[test]
     fn structured_results_come_back_alongside_the_text() {
         let mut world = GeometryWorld::sandboxed();
-        call(&mut world, "add_primitive", json!({ "shape": "box", "size": [2, 2, 2] }));
+        call(
+            &mut world,
+            "add_primitive",
+            json!({ "shape": "box", "size": [2, 2, 2] }),
+        );
         let id = world.observe().ids(crate::schema::concepts::MESH)[0];
 
         let response = call(&mut world, "measure", json!({ "mesh": id }));

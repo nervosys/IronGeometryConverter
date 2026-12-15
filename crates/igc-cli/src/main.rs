@@ -187,18 +187,28 @@ fn perform(world: &mut GeometryWorld, action: Action, json: bool) -> Result<Outc
                     "message": message,
                     "data": data,
                 });
-                println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&body).unwrap_or_default()
+                );
             } else if !message.is_empty() {
                 println!("{message}");
             }
             Ok(outcome)
         }
         Outcome::Refused { reason } => Err(reason.clone()),
-        Outcome::Failed { error } => Err(format!("{error} (this is a bug in IronGeometryConverter)")),
+        Outcome::Failed { error } => {
+            Err(format!("{error} (this is a bug in IronGeometryConverter)"))
+        }
     }
 }
 
-fn import(world: &mut GeometryWorld, path: &str, assume: Option<&str>, json: bool) -> Result<(), String> {
+fn import(
+    world: &mut GeometryWorld,
+    path: &str,
+    assume: Option<&str>,
+    json: bool,
+) -> Result<(), String> {
     let mut action = Action::new("import").with("path", Value::Text(path.to_string()));
     if let Some(frame) = assume {
         action = action.with("assume_frame", Value::Text(frame.to_string()));

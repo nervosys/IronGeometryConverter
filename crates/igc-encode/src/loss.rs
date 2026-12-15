@@ -38,8 +38,8 @@
 use igc_autodiff::Scalar;
 use igc_core::{IronError, Result};
 use igc_geom::{Mesh, PointCloud};
-use igc_ops::{Bvh, distances_to_cloud};
 use igc_ops::distance::distances_to_mesh;
+use igc_ops::{Bvh, distances_to_cloud};
 
 use crate::sample::SurfaceSamples;
 
@@ -99,10 +99,7 @@ fn mean_square<S: Scalar>(values: &[S]) -> S {
 ///
 /// Reported rather than squared, for the cases where a number in the model's
 /// own units is wanted instead of a loss.
-pub fn mean_surface_distance<S: Scalar>(
-    cloud: &PointCloud<S>,
-    samples: &SurfaceSamples<S>,
-) -> S {
+pub fn mean_surface_distance<S: Scalar>(cloud: &PointCloud<S>, samples: &SurfaceSamples<S>) -> S {
     if samples.is_empty() {
         return S::ZERO;
     }
@@ -133,14 +130,26 @@ mod tests {
         let n = 8;
         for row in 0..=n {
             for column in 0..=n {
-                positions.push(Vec3::new(column as f64 / n as f64, row as f64 / n as f64, 0.0));
+                positions.push(Vec3::new(
+                    column as f64 / n as f64,
+                    row as f64 / n as f64,
+                    0.0,
+                ));
             }
         }
         let at = |r: usize, c: usize| (r * (n + 1) + c) as u32;
         for row in 0..n {
             for column in 0..n {
-                indices.extend_from_slice(&[at(row, column), at(row, column + 1), at(row + 1, column + 1)]);
-                indices.extend_from_slice(&[at(row, column), at(row + 1, column + 1), at(row + 1, column)]);
+                indices.extend_from_slice(&[
+                    at(row, column),
+                    at(row, column + 1),
+                    at(row + 1, column + 1),
+                ]);
+                indices.extend_from_slice(&[
+                    at(row, column),
+                    at(row + 1, column + 1),
+                    at(row + 1, column),
+                ]);
             }
         }
 
@@ -164,7 +173,11 @@ mod tests {
         let n = 40;
         for i in 0..=n {
             for j in 0..=n {
-                points.push(Vec3::new(1.0 + i as f64 / n as f64, j as f64 / n as f64, 0.0));
+                points.push(Vec3::new(
+                    1.0 + i as f64 / n as f64,
+                    j as f64 / n as f64,
+                    0.0,
+                ));
             }
         }
         PointCloud::from_points(points)
@@ -189,7 +202,10 @@ mod tests {
         // weighted mean is 0.25.
         let samples = sample_surface(&mesh, 20_000, 1).unwrap();
         let sampled = mean_surface_distance(&cloud, &samples);
-        assert!((sampled - 0.25).abs() < 0.01, "area-weighted mean was {sampled}");
+        assert!(
+            (sampled - 0.25).abs() < 0.01,
+            "area-weighted mean was {sampled}"
+        );
 
         // The same quantity measured at vertices. 81 of the 85 vertices are on
         // the dense half, so it reports nearly the dense half's own mean.
@@ -209,9 +225,7 @@ mod tests {
         // The property that made vertices attractive in the first place, now
         // available without giving up faithfulness.
         let mesh = primitives::sphere_mesh::<f64>(1.0, 24, 12);
-        let cloud = PointCloud::from_points(
-            sample_surface(&mesh, 500, 99).unwrap().positions,
-        );
+        let cloud = PointCloud::from_points(sample_surface(&mesh, 500, 99).unwrap().positions);
         let samples = sample_surface(&mesh, 400, 7).unwrap();
 
         let first = sampled_chamfer(&mesh, &cloud, &samples).unwrap();
@@ -224,9 +238,7 @@ mod tests {
     #[test]
     fn a_mesh_fitted_to_its_own_surface_scores_near_zero() {
         let mesh = primitives::sphere_mesh::<f64>(1.0, 32, 16);
-        let cloud = PointCloud::from_points(
-            sample_surface(&mesh, 4000, 3).unwrap().positions,
-        );
+        let cloud = PointCloud::from_points(sample_surface(&mesh, 4000, 3).unwrap().positions);
         let samples = sample_surface(&mesh, 2000, 11).unwrap();
 
         let loss = sampled_chamfer(&mesh, &cloud, &samples).unwrap();
@@ -236,11 +248,10 @@ mod tests {
     #[test]
     fn moving_the_mesh_away_raises_the_loss() {
         let mesh = primitives::sphere_mesh::<f64>(1.0, 24, 12);
-        let cloud = PointCloud::from_points(
-            sample_surface(&mesh, 2000, 5).unwrap().positions,
-        );
+        let cloud = PointCloud::from_points(sample_surface(&mesh, 2000, 5).unwrap().positions);
 
-        let here = sampled_chamfer(&mesh, &cloud, &sample_surface(&mesh, 1000, 2).unwrap()).unwrap();
+        let here =
+            sampled_chamfer(&mesh, &cloud, &sample_surface(&mesh, 1000, 2).unwrap()).unwrap();
 
         let mut moved = mesh.clone();
         for p in &mut moved.positions {
@@ -260,7 +271,10 @@ mod tests {
 
         let (mesh, vars) = plain.as_variables();
         let cloud = PointCloud::from_points(
-            cloud_points.iter().map(|p| p.map(Var::from_f64)).collect::<Vec<_>>(),
+            cloud_points
+                .iter()
+                .map(|p| p.map(Var::from_f64))
+                .collect::<Vec<_>>(),
         );
         // Drawn from the tracked mesh so the barycentric weights are recorded.
         let samples = sample_surface(&mesh, 200, 6).unwrap();

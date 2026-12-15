@@ -32,8 +32,8 @@
 //! while making the shape worse, which is the exact failure normalisation is
 //! supposed to prevent.
 
-use igc_core::{Aabb3, IronError, Result, Vec3};
 use igc_autodiff::Scalar;
+use igc_core::{Aabb3, IronError, Result, Vec3};
 use igc_geom::Mesh;
 use serde::{Deserialize, Serialize};
 
@@ -137,7 +137,11 @@ impl Normalization {
             ));
         }
 
-        Ok(Self { center, scale, canonical })
+        Ok(Self {
+            center,
+            scale,
+            canonical,
+        })
     }
 
     /// The world-space point that maps to the canonical origin.
@@ -244,7 +248,10 @@ mod tests {
             .positions
             .iter()
             .map(|p| {
-                let (s, c) = (std::f64::consts::FRAC_PI_4.sin(), std::f64::consts::FRAC_PI_4.cos());
+                let (s, c) = (
+                    std::f64::consts::FRAC_PI_4.sin(),
+                    std::f64::consts::FRAC_PI_4.cos(),
+                );
                 Vec3::new(p.x() * c - p.y() * s, p.x() * s + p.y() * c, p.z())
             })
             .collect();

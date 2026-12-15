@@ -385,13 +385,13 @@ mod tests {
         set.set(
             names::NORMAL,
             Domain::Vertex,
-            AttributeData::Vec3(vec![
-                Vec3::unit_x(),
-                Vec3::unit_y(),
-                Vec3::unit_z(),
-            ]),
+            AttributeData::Vec3(vec![Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()]),
         );
-        set.set(names::MATERIAL, Domain::Face, AttributeData::Int(vec![7, 8]));
+        set.set(
+            names::MATERIAL,
+            Domain::Face,
+            AttributeData::Int(vec![7, 8]),
+        );
 
         // Keep vertices 2 and 0, in that order.
         set.permute_domain(Domain::Vertex, &[2, 0]);

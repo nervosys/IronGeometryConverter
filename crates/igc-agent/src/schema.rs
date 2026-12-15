@@ -54,15 +54,13 @@ const MAX_GRID_RESOLUTION: f64 = 256.0;
 
 const CANONICAL_FRAMES: [&str; 2] = ["unit_cube", "unit_sphere"];
 
-const CANONICAL_FRAME_HELP: &str =
-    "which canonical volume to fit the model into before encoding, so that the same shape in \
+const CANONICAL_FRAME_HELP: &str = "which canonical volume to fit the model into before encoding, so that the same shape in \
      different units encodes identically. `unit_cube` fills the grid and wastes no resolution; \
      `unit_sphere` is unchanged by rotation, which is what a rotation-equivariant model needs.";
 
 const PRECISIONS: [&str; 2] = ["f32", "f64"];
 
-const PRECISION_HELP: &str =
-    "the element type of the written arrays. `f32` is what models train in and halves the size \
+const PRECISION_HELP: &str = "the element type of the written arrays. `f32` is what models train in and halves the size \
      of a dataset; `f64` is for checking an encoding against an analytic value.";
 
 /// Operations that touch the filesystem.
@@ -101,7 +99,15 @@ pub fn sandboxed_ontology() -> Ontology {
 pub fn ontology() -> Ontology {
     let formats_in: Vec<&str> = Format::ALL.iter().map(|f| f.name()).collect();
     let steps: Vec<&str> = Step::ALL.iter().map(|s| s.name()).collect();
-    let frames = ["gltf", "blender", "unreal", "unity", "isaac_sim", "cad_mm", "unitless_z_up"];
+    let frames = [
+        "gltf",
+        "blender",
+        "unreal",
+        "unity",
+        "isaac_sim",
+        "cad_mm",
+        "unitless_z_up",
+    ];
 
     Ontology::new(
         "irongeometryconverter",

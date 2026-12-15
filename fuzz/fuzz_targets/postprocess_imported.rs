@@ -142,34 +142,36 @@ impl Extension {
     }
 }
 
-fuzz_target!(|input: (Extension, Vec<StepChoice>, Option<FrameChoice>, &[u8])| {
-    let (extension, steps, frame, data) = input;
+fuzz_target!(
+    |input: (Extension, Vec<StepChoice>, Option<FrameChoice>, &[u8])| {
+        let (extension, steps, frame, data) = input;
 
-    // A pipeline of thousands of steps measures how long a loop takes, not
-    // whether the steps are correct, and libFuzzer would report the timeout as
-    // a hang. The interesting interactions are between a handful of steps.
-    if steps.len() > 16 {
-        return;
+        // A pipeline of thousands of steps measures how long a loop takes, not
+        // whether the steps are correct, and libFuzzer would report the timeout as
+        // a hang. The interesting interactions are between a handful of steps.
+        if steps.len() > 16 {
+            return;
+        }
+
+        let registry = Registry::with_builtins();
+        let context = ImportContext {
+            file_name: Some(extension.file_name().to_string()),
+            name: Some("input".to_string()),
+            ..ImportContext::default()
+        };
+
+        // Most inputs will not parse. That is fine and expected — the reader
+        // targets cover the parsers, and this one only cares about what happens
+        // once a document exists.
+        let Ok((mut document, _)) = registry.read(data, &context) else {
+            return;
+        };
+
+        let mut pipeline = Pipeline::new(steps.into_iter().map(Step::from));
+        if let Some(frame) = frame {
+            pipeline = pipeline.into_frame(frame.into());
+        }
+
+        let _ = pipeline.apply(&mut document);
     }
-
-    let registry = Registry::with_builtins();
-    let context = ImportContext {
-        file_name: Some(extension.file_name().to_string()),
-        name: Some("input".to_string()),
-        ..ImportContext::default()
-    };
-
-    // Most inputs will not parse. That is fine and expected — the reader
-    // targets cover the parsers, and this one only cares about what happens
-    // once a document exists.
-    let Ok((mut document, _)) = registry.read(data, &context) else {
-        return;
-    };
-
-    let mut pipeline = Pipeline::new(steps.into_iter().map(Step::from));
-    if let Some(frame) = frame {
-        pipeline = pipeline.into_frame(frame.into());
-    }
-
-    let _ = pipeline.apply(&mut document);
-});
+);

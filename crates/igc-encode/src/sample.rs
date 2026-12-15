@@ -203,7 +203,13 @@ pub fn sample_surface<S: Scalar>(
         barycentric.push(b);
     }
 
-    Ok(SurfaceSamples { positions, normals, faces, barycentric, seed })
+    Ok(SurfaceSamples {
+        positions,
+        normals,
+        faces,
+        barycentric,
+        seed,
+    })
 }
 
 /// The triangle whose area interval contains `u`.
@@ -335,7 +341,10 @@ mod tests {
             .filter(|p| (p.x().abs() - 2.0).abs() < 1e-9)
             .count() as f64
             / s.len() as f64;
-        assert!((ends - 2.0 / 18.0).abs() < 0.01, "ends got {ends} of the samples");
+        assert!(
+            (ends - 2.0 / 18.0).abs() < 0.01,
+            "ends got {ends} of the samples"
+        );
     }
 
     #[test]
@@ -478,7 +487,10 @@ mod tests {
             *p += Vec3::new(2.0, 0.0, 0.0);
         }
         let far = igc_ops::chamfer_distance(&moved, &cloud).unwrap();
-        assert!(far > here * 50.0, "the loss did not discriminate: {here} vs {far}");
+        assert!(
+            far > here * 50.0,
+            "the loss did not discriminate: {here} vs {far}"
+        );
 
         // Note what `here` is *not*: zero. These samples came off this very
         // mesh, and it still scores about 0.03, because `chamfer_distance`
@@ -486,7 +498,10 @@ mod tests {
         // corners are the points furthest from any sample spread over its
         // faces. The same bias `crate::loss` measures head-on, seen from the
         // other side. `sampled_chamfer` on this data scores near zero.
-        assert!(here > 1e-3, "expected the vertex-measured half to be visible");
+        assert!(
+            here > 1e-3,
+            "expected the vertex-measured half to be visible"
+        );
     }
 
     #[test]
@@ -530,6 +545,9 @@ mod tests {
             vec![0, 1, 2, 3, 3, 3],
         );
         let s = sample_surface(&mesh, 500, 0).unwrap();
-        assert!(s.faces.iter().all(|f| *f == 0), "the degenerate face was sampled");
+        assert!(
+            s.faces.iter().all(|f| *f == 0),
+            "the degenerate face was sampled"
+        );
     }
 }

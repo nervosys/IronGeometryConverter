@@ -807,8 +807,7 @@ mod tests {
         } else {
             assert!(document.meshes.is_empty());
             assert_eq!(document.breps.len(), 1, "one body, one B-rep");
-            tessellated =
-                document.breps[0].tessellate(&igc_geom::TessellationOptions::default());
+            tessellated = document.breps[0].tessellate(&igc_geom::TessellationOptions::default());
             &tessellated
         };
         // `volume` refuses an open mesh, so this also proves the faces were

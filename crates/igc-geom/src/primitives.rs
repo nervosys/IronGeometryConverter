@@ -155,7 +155,12 @@ pub fn sphere_mesh<S: Scalar>(radius: S, segments: usize, rings: usize) -> Mesh<
 /// The standard genus-1 test case: every vertex has valence six, there are no
 /// poles and no boundary, so a topology bug shows up as a wrong genus rather
 /// than being masked by a degenerate pole.
-pub fn torus_mesh<S: Scalar>(major: S, minor: S, major_segments: usize, minor_segments: usize) -> Mesh<S> {
+pub fn torus_mesh<S: Scalar>(
+    major: S,
+    minor: S,
+    major_segments: usize,
+    minor_segments: usize,
+) -> Mesh<S> {
     let mu = major_segments.max(3);
     let mv = minor_segments.max(3);
     let tau = std::f64::consts::TAU;
@@ -194,18 +199,12 @@ pub fn cylinder_mesh<S: Scalar>(radius: S, height: S, segments: usize) -> Mesh<S
     let mut positions = Vec::with_capacity(2 * n + 2);
     for s in 0..n {
         let a = tau * s as f64 / n as f64;
-        let (x, y) = (
-            radius * S::from_f64(a.cos()),
-            radius * S::from_f64(a.sin()),
-        );
+        let (x, y) = (radius * S::from_f64(a.cos()), radius * S::from_f64(a.sin()));
         positions.push(Vec3::new(x, y, -half));
     }
     for s in 0..n {
         let a = tau * s as f64 / n as f64;
-        let (x, y) = (
-            radius * S::from_f64(a.cos()),
-            radius * S::from_f64(a.sin()),
-        );
+        let (x, y) = (radius * S::from_f64(a.cos()), radius * S::from_f64(a.sin()));
         positions.push(Vec3::new(x, y, half));
     }
     let bottom_centre = positions.len() as u32;
@@ -303,7 +302,10 @@ mod tests {
         let fine = sphere_mesh::<f64>(1.0, 128, 64).surface_area();
 
         assert!(coarse < fine, "refinement must add area, not lose it");
-        assert!(fine < exact_area, "an inscribed polyhedron is always smaller");
+        assert!(
+            fine < exact_area,
+            "an inscribed polyhedron is always smaller"
+        );
         assert!((fine - exact_area).abs() / exact_area < 1e-3);
     }
 
@@ -376,6 +378,9 @@ mod tests {
         // d(4 pi r^2)/dr = 8 pi r, up to the tessellation's own error.
         let g = area.backward().wrt(r);
         let exact = 8.0 * PI * 2.0;
-        assert!((g - exact).abs() / exact < 1e-2, "got {g}, want about {exact}");
+        assert!(
+            (g - exact).abs() / exact < 1e-2,
+            "got {g}, want about {exact}"
+        );
     }
 }

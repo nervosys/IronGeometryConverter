@@ -53,7 +53,11 @@ impl<S: Scalar> Tile<S> {
         if self.path.is_empty() {
             "root".to_string()
         } else {
-            self.path.iter().map(|c| c.to_string()).collect::<Vec<_>>().join("-")
+            self.path
+                .iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join("-")
         }
     }
 }
@@ -133,7 +137,11 @@ impl<S: Scalar> TileSet<S> {
 /// into eight; a cell that cannot be divided usefully — because its faces all
 /// share a centroid, or the depth limit is reached — is emitted oversized
 /// rather than recursed into forever.
-pub fn partition<S: Scalar>(mesh: &Mesh<S>, max_faces: usize, max_depth: usize) -> Result<TileSet<S>> {
+pub fn partition<S: Scalar>(
+    mesh: &Mesh<S>,
+    max_faces: usize,
+    max_depth: usize,
+) -> Result<TileSet<S>> {
     if max_faces == 0 {
         return Err(IronError::invalid_parameter(
             "max_faces",
@@ -222,14 +230,7 @@ fn subdivide<S: Scalar>(
         let mut child_path = path.clone();
         child_path.push(octant as u8);
         subdivide(
-            mesh,
-            centroids,
-            &child,
-            bucket,
-            child_path,
-            max_faces,
-            max_depth,
-            out,
+            mesh, centroids, &child, bucket, child_path, max_faces, max_depth, out,
         );
     }
 }
@@ -277,7 +278,10 @@ fn extract_tile<S: Scalar>(mesh: &Mesh<S>, faces: &[u32], path: Vec<u8>) -> Tile
     } else {
         format!(
             "tile-{}",
-            path.iter().map(|c| c.to_string()).collect::<Vec<_>>().join("-")
+            path.iter()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join("-")
         )
     };
 

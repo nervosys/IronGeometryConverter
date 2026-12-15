@@ -41,7 +41,11 @@ impl Edge {
     /// Canonical form: the same two vertices always produce the same key,
     /// whichever order the two adjacent faces happened to list them in.
     pub fn new(a: u32, b: u32) -> Self {
-        if a <= b { Self { a, b } } else { Self { a: b, b: a } }
+        if a <= b {
+            Self { a, b }
+        } else {
+            Self { a: b, b: a }
+        }
     }
 
     pub fn contains(&self, v: u32) -> bool {
@@ -150,7 +154,10 @@ impl Adjacency {
         while i < raw.len() {
             let (a, b, _, _) = raw[i];
             while i < raw.len() && raw[i].0 == a && raw[i].1 == b {
-                edge_uses.push(EdgeUse { face: raw[i].2, forward: raw[i].3 });
+                edge_uses.push(EdgeUse {
+                    face: raw[i].2,
+                    forward: raw[i].3,
+                });
                 i += 1;
             }
             edge_keys.push(Edge { a, b });
@@ -258,11 +265,7 @@ impl Adjacency {
 
     /// Vertices joined to `v` by an edge, in ascending order.
     pub fn neighbors(&self, v: u32) -> &[u32] {
-        Self::row(
-            &self.vertex_neighbor_offsets,
-            &self.vertex_neighbor_data,
-            v,
-        )
+        Self::row(&self.vertex_neighbor_offsets, &self.vertex_neighbor_data, v)
     }
 
     /// Edges used by exactly one face: the mesh's boundary.

@@ -105,7 +105,12 @@ impl Tensor {
                 data.len()
             )));
         }
-        Ok(Self { name, shape, dtype, data })
+        Ok(Self {
+            name,
+            shape,
+            dtype,
+            data,
+        })
     }
 
     /// `n × 3` from a list of vectors.
@@ -193,8 +198,8 @@ impl Tensor {
     /// Write the array to `path`.
     pub fn write_npy(&self, path: &Path) -> Result<()> {
         let bytes = self.to_npy();
-        let mut file = fs::File::create(path)
-            .map_err(|e| IronError::io("create", path.to_path_buf(), e))?;
+        let mut file =
+            fs::File::create(path).map_err(|e| IronError::io("create", path.to_path_buf(), e))?;
         file.write_all(&bytes)
             .map_err(|e| IronError::io("write", path.to_path_buf(), e))?;
         Ok(())
@@ -342,7 +347,10 @@ pub fn encode_samples<S: Scalar>(
     manifest.record(&points, "sampled surface positions, area-weighted");
     manifest.record(&normals, "the unit surface normal at each point");
 
-    Ok(Encoding { manifest, tensors: vec![points, normals] })
+    Ok(Encoding {
+        manifest,
+        tensors: vec![points, normals],
+    })
 }
 
 /// Package a grid as an encoding.
@@ -351,9 +359,7 @@ pub fn encode_grid<S: Scalar>(grid: &Grid<S>, dtype: Dtype) -> Result<Encoding> 
     let tensor = Tensor::from_grid(name, grid, dtype)?;
 
     let description = match grid.field {
-        crate::grid::Field::SignedDistance => {
-            "signed distance in canonical units; negative inside"
-        }
+        crate::grid::Field::SignedDistance => "signed distance in canonical units; negative inside",
         crate::grid::Field::Occupancy => "1 inside the surface, 0 outside",
     };
 
@@ -366,13 +372,15 @@ pub fn encode_grid<S: Scalar>(grid: &Grid<S>, dtype: Dtype) -> Result<Encoding> 
         ));
 
     if grid.field == crate::grid::Field::SignedDistance {
-        manifest = manifest.note(
-            "distances are canonical; multiply by scale for the model's own units",
-        );
+        manifest =
+            manifest.note("distances are canonical; multiply by scale for the model's own units");
     }
 
     manifest.record(&tensor, description);
-    Ok(Encoding { manifest, tensors: vec![tensor] })
+    Ok(Encoding {
+        manifest,
+        tensors: vec![tensor],
+    })
 }
 
 #[cfg(test)]
@@ -418,7 +426,10 @@ mod tests {
         assert!(header.contains("'descr': '<f4'"), "{header}");
         assert!(header.contains("'fortran_order': False"), "{header}");
         assert!(header.contains("'shape': (4, 3,)"), "{header}");
-        assert!(header.ends_with('\n'), "the header must be newline terminated");
+        assert!(
+            header.ends_with('\n'),
+            "the header must be newline terminated"
+        );
     }
 
     #[test]
@@ -500,7 +511,11 @@ mod tests {
         let encoding = encode_grid(&g, Dtype::F32).unwrap();
         assert_eq!(encoding.tensors[0].shape, vec![8, 8, 8]);
         assert!(
-            encoding.manifest.notes.iter().any(|note| note.contains("x varies fastest")),
+            encoding
+                .manifest
+                .notes
+                .iter()
+                .any(|note| note.contains("x varies fastest")),
             "the layout must be stated where a consumer will read it"
         );
     }

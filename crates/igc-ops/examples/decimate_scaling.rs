@@ -8,7 +8,10 @@ use igc_geom::primitives;
 use std::time::Instant;
 
 fn main() {
-    println!("{:>8}  {:>10}  {:>9}  {:>8}", "faces", "seconds", "us/face", "ratio");
+    println!(
+        "{:>8}  {:>10}  {:>9}  {:>8}",
+        "faces", "seconds", "us/face", "ratio"
+    );
     let mut previous: Option<(f64, f64)> = None;
 
     for segments in [32usize, 64, 96, 128] {

@@ -90,7 +90,8 @@ impl Importer for VtkImporter {
     }
 
     fn read(&self, bytes: &[u8], context: &ImportContext) -> Result<Document<f64>> {
-        self.read_with_grid(bytes, context, |_| ()).map(|(doc, ())| doc)
+        self.read_with_grid(bytes, context, |_| ())
+            .map(|(doc, ())| doc)
     }
 }
 

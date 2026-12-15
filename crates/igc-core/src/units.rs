@@ -412,9 +412,15 @@ mod tests {
     fn blender_to_unreal_scales_to_centimetres_and_mirrors() {
         let m = CoordinateFrame::BLENDER.conversion_to::<f64>(&CoordinateFrame::UNREAL);
         // A metre of Blender "forward" (+Y) is 100 cm of Unreal "forward" (+X).
-        approx(m.transform_vector(Vec3::unit_y()), Vec3::new(100.0, 0.0, 0.0));
+        approx(
+            m.transform_vector(Vec3::unit_y()),
+            Vec3::new(100.0, 0.0, 0.0),
+        );
         // Up survives, scaled.
-        approx(m.transform_vector(Vec3::unit_z()), Vec3::new(0.0, 0.0, 100.0));
+        approx(
+            m.transform_vector(Vec3::unit_z()),
+            Vec3::new(0.0, 0.0, 100.0),
+        );
 
         assert!(m.flips_orientation(), "right-handed to left-handed mirrors");
         assert!(CoordinateFrame::BLENDER.flips_winding(&CoordinateFrame::UNREAL));
@@ -432,7 +438,11 @@ mod tests {
             let back = b.conversion_to::<f64>(&a);
             let p = Vec3::new(1.5, -2.25, 3.75);
             // Exact, not approximate: the entries are 0, +/-1 and a power of ten.
-            assert_eq!(back.transform_point(there.transform_point(p)), p, "{a:?} <-> {b:?}");
+            assert_eq!(
+                back.transform_point(there.transform_point(p)),
+                p,
+                "{a:?} <-> {b:?}"
+            );
         }
     }
 

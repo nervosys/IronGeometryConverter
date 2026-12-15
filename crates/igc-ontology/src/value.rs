@@ -250,10 +250,19 @@ pub enum ValueType {
     /// The generator resolves these against the world's *current* instances,
     /// which is what keeps generated action sequences meaningful instead of a
     /// stream of dangling-reference errors.
-    Id { concept: String },
-    Vec3 { component: Range },
-    Enum { values: Vec<String> },
-    List { item: Box<ValueType>, len: Range },
+    Id {
+        concept: String,
+    },
+    Vec3 {
+        component: Range,
+    },
+    Enum {
+        values: Vec<String>,
+    },
+    List {
+        item: Box<ValueType>,
+        len: Range,
+    },
 }
 
 impl ValueType {
@@ -416,7 +425,11 @@ mod tests {
     #[test]
     fn ints_widen_to_floats_but_floats_do_not_narrow_to_ints() {
         assert!(ValueType::Float(Range::ANY).check(&Value::Int(3)).is_ok());
-        assert!(ValueType::Int(Range::ANY).check(&Value::Float(3.0)).is_err());
+        assert!(
+            ValueType::Int(Range::ANY)
+                .check(&Value::Float(3.0))
+                .is_err()
+        );
     }
 
     #[test]

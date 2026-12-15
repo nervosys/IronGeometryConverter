@@ -15,7 +15,9 @@ pub mod subdivide;
 pub use decimate::{DecimationReport, cluster_decimate, lod_pyramid, quadric_decimate};
 pub use distance::{Bvh, chamfer_distance, distances_to_cloud, hausdorff_one_sided};
 pub use measure::{MassProperties, PrincipalAxes, mass_properties, principal_axes};
-pub use optimize::{AdamSettings, Constraints, Objective, OptimizeReport, minimize, minimize_objective};
+pub use optimize::{
+    AdamSettings, Constraints, Objective, OptimizeReport, minimize, minimize_objective,
+};
 pub use quality::{
     Defect, QualityReport, TriangleQuality, improve_quality, quality_energy, quality_report,
     triangle_quality,

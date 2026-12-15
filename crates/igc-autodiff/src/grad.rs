@@ -45,7 +45,10 @@ impl Gradients {
     /// Euclidean norm over the given variables — the usual convergence test for
     /// a shape optimiser.
     pub fn norm(&self, vars: &[Var]) -> f64 {
-        vars.iter().map(|v| self.wrt(*v).powi(2)).sum::<f64>().sqrt()
+        vars.iter()
+            .map(|v| self.wrt(*v).powi(2))
+            .sum::<f64>()
+            .sqrt()
     }
 
     /// Largest absolute component over the given variables.

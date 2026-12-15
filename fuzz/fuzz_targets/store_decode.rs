@@ -67,10 +67,8 @@ fuzz_target!(|input: (Op, &[u8])| {
                 igc_core::Vec3::new(b[0], b[1], b[2]),
                 igc_core::Vec3::new(b[3], b[4], b[5]),
             );
-            let _ = igc_store::codec::decode_positions(
-                data,
-                PositionEncoding::Quantized16 { bounds },
-            );
+            let _ =
+                igc_store::codec::decode_positions(data, PositionEncoding::Quantized16 { bounds });
         }
         Op::IndicesU16 => {
             let _ = igc_store::codec::decode_indices(data, IndexWidth::U16);

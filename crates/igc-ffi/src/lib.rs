@@ -120,10 +120,7 @@ pub unsafe extern "C" fn iron_string_free(text: *mut c_char) {
 /// UTF-8 string. The returned string must be released with
 /// [`iron_string_free`]; it is null only if allocation itself failed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn iron_call(
-    world: *mut IronWorld,
-    request: *const c_char,
-) -> *mut c_char {
+pub unsafe extern "C" fn iron_call(world: *mut IronWorld, request: *const c_char) -> *mut c_char {
     let response = catch_unwind(AssertUnwindSafe(|| {
         let Some(world) = (unsafe { world.as_mut() }) else {
             return failure("the world pointer is null");
@@ -202,7 +199,10 @@ unsafe fn read_str(text: *const c_char) -> Option<String> {
     if text.is_null() {
         return None;
     }
-    unsafe { CStr::from_ptr(text) }.to_str().ok().map(str::to_string)
+    unsafe { CStr::from_ptr(text) }
+        .to_str()
+        .ok()
+        .map(str::to_string)
 }
 
 /// Hand a string to C, or null if it cannot be represented.

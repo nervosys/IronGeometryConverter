@@ -152,12 +152,7 @@ impl Div for Var {
     #[inline]
     fn div(self, rhs: Self) -> Self {
         let inv = 1.0 / rhs.value;
-        self.binary(
-            rhs,
-            self.value * inv,
-            inv,
-            -self.value * inv * inv,
-        )
+        self.binary(rhs, self.value * inv, inv, -self.value * inv * inv)
     }
 }
 
@@ -313,7 +308,8 @@ mod tests {
         let analytic = f(x).backward().wrt(x);
 
         let h = 1e-6 * at.abs().max(1.0);
-        let numeric = (f(Var::constant(at + h)).value() - f(Var::constant(at - h)).value()) / (2.0 * h);
+        let numeric =
+            (f(Var::constant(at + h)).value() - f(Var::constant(at - h)).value()) / (2.0 * h);
 
         assert!(
             (analytic - numeric).abs() <= 1e-5 * numeric.abs().max(1.0),

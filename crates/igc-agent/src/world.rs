@@ -256,7 +256,11 @@ impl World for GeometryWorld {
         observation.set_fact(facts::FACES, Value::Int(statistics.faces as i64));
         observation.set_fact(
             facts::SIZE,
-            Value::Float(if bounds.is_empty() { 0.0 } else { bounds.diagonal() }),
+            Value::Float(if bounds.is_empty() {
+                0.0
+            } else {
+                bounds.diagonal()
+            }),
         );
         observation.set_fact(
             facts::WATERTIGHT,
@@ -371,7 +375,9 @@ impl World for GeometryWorld {
                     .with_data("components", Value::Int(report.components as i64))
                     .with_data(
                         "genus",
-                        report.genus.map_or(Value::Text("undefined".into()), Value::Int),
+                        report
+                            .genus
+                            .map_or(Value::Text("undefined".into()), Value::Int),
                     )
                     .with_data("suggested_steps", Value::List(suggestions))
             }
@@ -403,9 +409,14 @@ impl World for GeometryWorld {
                 .with_data("area", Value::Float(area))
                 .with_data(
                     "volume",
-                    volume.map(Value::Float).unwrap_or(Value::Text("undefined".into())),
+                    volume
+                        .map(Value::Float)
+                        .unwrap_or(Value::Text("undefined".into())),
                 )
-                .with_data("centroid", Value::Vec3([centroid.x(), centroid.y(), centroid.z()]))
+                .with_data(
+                    "centroid",
+                    Value::Vec3([centroid.x(), centroid.y(), centroid.z()]),
+                )
                 .with_data(
                     "bounds_min",
                     Value::Vec3([bounds.min.x(), bounds.min.y(), bounds.min.z()]),
@@ -454,7 +465,9 @@ impl World for GeometryWorld {
 
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
-                    Err(e) => return Outcome::refused(format!("cannot read {}: {e}", path.display())),
+                    Err(e) => {
+                        return Outcome::refused(format!("cannot read {}: {e}", path.display()));
+                    }
                 };
                 let detection = match igc_formats::detect(&bytes, Some(&path)) {
                     Ok(d) => d,
@@ -546,7 +559,10 @@ impl World for GeometryWorld {
                     Ok(written) => {
                         let mut message = format!("wrote {} as {}", path.display(), written.name());
                         if !warnings.is_empty() {
-                            message.push_str(&format!("\nlost in conversion: {}", warnings.join("; ")));
+                            message.push_str(&format!(
+                                "\nlost in conversion: {}",
+                                warnings.join("; ")
+                            ));
                         }
                         Outcome::ok(message)
                             .with_data("format", Value::Text(written.name().to_string()))
@@ -610,7 +626,10 @@ impl World for GeometryWorld {
             }
 
             "prepare_for" => {
-                let target = action.text(&def, "target").unwrap_or("faithful").to_string();
+                let target = action
+                    .text(&def, "target")
+                    .unwrap_or("faithful")
+                    .to_string();
                 let pipeline = match target.as_str() {
                     "rendering" => Pipeline::for_rendering(),
                     "printing" => Pipeline::for_printing(),
@@ -621,8 +640,10 @@ impl World for GeometryWorld {
 
                 self.checkpoint();
                 match pipeline.apply(&mut self.document) {
-                    Ok(report) => Outcome::ok(format!("prepared for {target}: {}", report.summary()))
-                        .with_data("changed", Value::Bool(report.changed_anything())),
+                    Ok(report) => {
+                        Outcome::ok(format!("prepared for {target}: {}", report.summary()))
+                            .with_data("changed", Value::Bool(report.changed_anything()))
+                    }
                     Err(e) if e.is_caller_correctable() => Outcome::refused(e.to_string()),
                     Err(e) => Outcome::failed(e.to_string()),
                 }
@@ -687,10 +708,8 @@ impl World for GeometryWorld {
                 }
 
                 let after = igc_ops::smooth::laplacian_energy(mesh);
-                self.document.record(
-                    "smooth",
-                    format!("{iterations} {method} iteration(s)"),
-                );
+                self.document
+                    .record("smooth", format!("{iterations} {method} iteration(s)"));
                 Outcome::ok(format!(
                     "{method} smoothing, {iterations} iteration(s): surface energy {before:.6} -> {after:.6}"
                 ))
@@ -781,11 +800,10 @@ impl World for GeometryWorld {
                     Ok(s) => s,
                     Err(e) => return encoding_outcome(e),
                 };
-                let encoding =
-                    match igc_encode::encode_samples(&samples, &normalization, dtype) {
-                        Ok(e) => e,
-                        Err(e) => return encoding_outcome(e),
-                    };
+                let encoding = match igc_encode::encode_samples(&samples, &normalization, dtype) {
+                    Ok(e) => e,
+                    Err(e) => return encoding_outcome(e),
+                };
                 match encoding.write_to(&directory) {
                     Ok(_) => written_encoding(
                         &encoding,
@@ -831,21 +849,19 @@ impl World for GeometryWorld {
                 // The two grids differ in their value type, so they cannot share
                 // a variable; they converge again at the encoding.
                 let (encoding, what) = if signed {
-                    let grid =
-                        match igc_encode::sdf_grid(mesh, spec, &normalization, &field) {
-                            Ok(g) => g,
-                            Err(e) => return encoding_outcome(e),
-                        };
+                    let grid = match igc_encode::sdf_grid(mesh, spec, &normalization, &field) {
+                        Ok(g) => g,
+                        Err(e) => return encoding_outcome(e),
+                    };
                     match igc_encode::encode_grid(&grid, dtype) {
                         Ok(e) => (e, format!("a {resolution}^3 signed distance field")),
                         Err(e) => return encoding_outcome(e),
                     }
                 } else {
-                    let grid =
-                        match igc_encode::occupancy_grid(spec, &normalization, &field) {
-                            Ok(g) => g,
-                            Err(e) => return encoding_outcome(e),
-                        };
+                    let grid = match igc_encode::occupancy_grid(spec, &normalization, &field) {
+                        Ok(g) => g,
+                        Err(e) => return encoding_outcome(e),
+                    };
                     let solid = grid.values.iter().sum::<f64>() / grid.len().max(1) as f64;
                     match igc_encode::encode_grid(&grid, igc_encode::Dtype::F32) {
                         Ok(e) => (
@@ -860,9 +876,12 @@ impl World for GeometryWorld {
                 };
 
                 match encoding.write_to(&directory) {
-                    Ok(_) => {
-                        written_encoding(&encoding, &directory, what, self.document.frame.unit.name())
-                    }
+                    Ok(_) => written_encoding(
+                        &encoding,
+                        &directory,
+                        what,
+                        self.document.frame.unit.name(),
+                    ),
                     Err(e) => encoding_outcome(e),
                 }
             }
@@ -886,7 +905,11 @@ impl World for GeometryWorld {
                 let mut message = format!(
                     "mass {:.6} (density {density} x volume {:.6} {unit}^3), \
                      centre of mass ({:.4}, {:.4}, {:.4})",
-                    properties.mass, properties.volume, centre.x(), centre.y(), centre.z()
+                    properties.mass,
+                    properties.volume,
+                    centre.x(),
+                    centre.y(),
+                    centre.z()
                 );
                 message.push_str(&format!(
                     "\nprincipal moments {:.6}, {:.6}, {:.6}",
@@ -915,14 +938,8 @@ impl World for GeometryWorld {
                         "centre_of_mass",
                         Value::Vec3([centre.x(), centre.y(), centre.z()]),
                     )
-                    .with_data(
-                        "inertia",
-                        Value::List(vec![row(0), row(1), row(2)]),
-                    )
-                    .with_data(
-                        "principal_moments",
-                        Value::Vec3(principal.moments),
-                    )
+                    .with_data("inertia", Value::List(vec![row(0), row(1), row(2)]))
+                    .with_data("principal_moments", Value::Vec3(principal.moments))
                     .with_data(
                         "principal_axes",
                         Value::List(
@@ -933,10 +950,7 @@ impl World for GeometryWorld {
                                 .collect(),
                         ),
                     )
-                    .with_data(
-                        "axisymmetric",
-                        Value::Bool(principal.is_axisymmetric(1e-3)),
-                    )
+                    .with_data("axisymmetric", Value::Bool(principal.is_axisymmetric(1e-3)))
             }
 
             "mesh_quality" => {
@@ -954,7 +968,10 @@ impl World for GeometryWorld {
                     .with_data("worst_shape", Value::Float(report.worst_shape))
                     .with_data("mean_shape", Value::Float(report.mean_shape))
                     .with_data("worst_skewness", Value::Float(report.worst_skewness))
-                    .with_data("worst_aspect_ratio", Value::Float(report.worst_aspect_ratio))
+                    .with_data(
+                        "worst_aspect_ratio",
+                        Value::Float(report.worst_aspect_ratio),
+                    )
                     .with_data("min_angle_degrees", Value::Float(report.min_angle_degrees))
                     .with_data("max_angle_degrees", Value::Float(report.max_angle_degrees))
                     .with_data("poor", Value::Int(report.poor as i64))
@@ -1033,7 +1050,8 @@ impl World for GeometryWorld {
                         // than by face count, so the target is turned into a
                         // resolution: face count falls roughly with the square
                         // of the divisions, since the grid samples a surface.
-                        let ratio = (target as f64 / mesh.num_faces().max(1) as f64).clamp(1e-6, 1.0);
+                        let ratio =
+                            (target as f64 / mesh.num_faces().max(1) as f64).clamp(1e-6, 1.0);
                         let divisions = (ratio.sqrt() * 64.0).round().max(1.0) as usize;
                         igc_ops::cluster_decimate(mesh, divisions)
                     }
@@ -1087,7 +1105,9 @@ impl World for GeometryWorld {
                     action.int(&def, "mesh").and_then(|r| self.mesh_id(r)),
                     action.int(&def, "reference").and_then(|r| self.mesh_id(r)),
                 ) else {
-                    return Outcome::refused("both `mesh` and `reference` must name existing meshes");
+                    return Outcome::refused(
+                        "both `mesh` and `reference` must name existing meshes",
+                    );
                 };
                 // A mesh compared against itself is not a mistake to be
                 // refused: the answer is zero, and that is a useful thing for a
@@ -1136,8 +1156,12 @@ impl World for GeometryWorld {
                     Ok(()) => match igc_store::IgxReader::open(&path) {
                         Ok(reader) => {
                             let manifest = reader.manifest();
-                            let source: u64 =
-                                self.document.meshes.iter().map(|m| m.num_vertices() as u64).sum();
+                            let source: u64 = self
+                                .document
+                                .meshes
+                                .iter()
+                                .map(|m| m.num_vertices() as u64)
+                                .sum();
                             let duplication = if source == 0 {
                                 0.0
                             } else {
@@ -1219,7 +1243,10 @@ impl World for GeometryWorld {
                 }
                 for cloud in &self.document.clouds {
                     if cloud.positions.iter().any(|p| !p.is_finite()) {
-                        return Err(format!("cloud `{}` contains a non-finite point", cloud.name));
+                        return Err(format!(
+                            "cloud `{}` contains a non-finite point",
+                            cloud.name
+                        ));
                     }
                 }
                 Ok(())
@@ -1435,7 +1462,10 @@ mod tests {
     fn conformance_holds_across_several_seeds() {
         for seed in [1u64, 7, 99, 12345] {
             let mut world = GeometryWorld::sandboxed();
-            assert_conformant(&mut world, Campaign::default().with_actions(25).with_seed(seed));
+            assert_conformant(
+                &mut world,
+                Campaign::default().with_actions(25).with_seed(seed),
+            );
         }
     }
 
@@ -1503,8 +1533,16 @@ mod tests {
         let id = mesh_id(&world) as u64;
         let outcome = world.execute(&Action::new("measure").with("mesh", Value::id(id)));
 
-        assert!(outcome.message().contains("no volume"), "{}", outcome.message());
-        assert!(outcome.message().contains("closed"), "{}", outcome.message());
+        assert!(
+            outcome.message().contains("no volume"),
+            "{}",
+            outcome.message()
+        );
+        assert!(
+            outcome.message().contains("closed"),
+            "{}",
+            outcome.message()
+        );
     }
 
     #[test]
@@ -1534,16 +1572,20 @@ mod tests {
         assert!(world.undo());
         assert!(world.observe().history.can_redo);
 
-        world.execute(
-            &Action::new("add_primitive").with("shape", Value::Text("sphere".into())),
+        world.execute(&Action::new("add_primitive").with("shape", Value::Text("sphere".into())));
+        assert!(
+            !world.observe().history.can_redo,
+            "the branch must be dropped"
         );
-        assert!(!world.observe().history.can_redo, "the branch must be dropped");
     }
 
     #[test]
     fn an_unmet_precondition_is_refused_before_reaching_the_engine() {
         let mut world = GeometryWorld::new();
-        let reason = assert_refuses(&mut world, &Action::new("measure").with("mesh", Value::id(1)));
+        let reason = assert_refuses(
+            &mut world,
+            &Action::new("measure").with("mesh", Value::id(1)),
+        );
         assert!(reason.contains("count(mesh) >= 1"), "{reason}");
     }
 
@@ -1594,7 +1636,11 @@ mod tests {
 
         let id = mesh_id(&world) as u64;
         let outcome = world.execute(&Action::new("inspect_mesh").with("mesh", Value::id(id)));
-        assert!(outcome.message().contains("inside-out"), "{}", outcome.message());
+        assert!(
+            outcome.message().contains("inside-out"),
+            "{}",
+            outcome.message()
+        );
 
         let suggestions = outcome.data("suggested_steps").unwrap();
         let names: Vec<&str> = suggestions
@@ -1632,8 +1678,13 @@ mod tests {
         let mut world = GeometryWorld::sandboxed();
         world.execute(&Action::new("add_primitive").with("shape", Value::Text("box".into())));
 
-        let outcome = world.perform(&Action::new("export").with("path", Value::Text("x.stl".into())));
-        assert!(outcome.message().contains("add_primitive"), "{}", outcome.message());
+        let outcome =
+            world.perform(&Action::new("export").with("path", Value::Text("x.stl".into())));
+        assert!(
+            outcome.message().contains("add_primitive"),
+            "{}",
+            outcome.message()
+        );
     }
 
     /// `working_dir` used to be `dir.join(path)`, which reads as containment and
@@ -1644,11 +1695,24 @@ mod tests {
         let mut world = world_with_a_box();
         world.working_dir = Some(PathBuf::from("/srv/models"));
 
-        let escape = if cfg!(windows) { "C:\\Windows\\System32\\x.stl" } else { "/etc/x.stl" };
-        let outcome = world.perform(&Action::new("export").with("path", Value::Text(escape.into())));
+        let escape = if cfg!(windows) {
+            "C:\\Windows\\System32\\x.stl"
+        } else {
+            "/etc/x.stl"
+        };
+        let outcome =
+            world.perform(&Action::new("export").with("path", Value::Text(escape.into())));
 
-        assert!(!outcome.is_ok(), "an absolute path was accepted: {}", outcome.message());
-        assert!(outcome.message().contains("absolute"), "{}", outcome.message());
+        assert!(
+            !outcome.is_ok(),
+            "an absolute path was accepted: {}",
+            outcome.message()
+        );
+        assert!(
+            outcome.message().contains("absolute"),
+            "{}",
+            outcome.message()
+        );
     }
 
     /// The other half of the same hole: `join` does nothing about `..`, so a
@@ -1658,12 +1722,19 @@ mod tests {
         let mut world = world_with_a_box();
         world.working_dir = Some(PathBuf::from("/srv/models"));
 
-        let outcome = world.perform(
-            &Action::new("export").with("path", Value::Text("../../etc/x.stl".into())),
-        );
+        let outcome = world
+            .perform(&Action::new("export").with("path", Value::Text("../../etc/x.stl".into())));
 
-        assert!(!outcome.is_ok(), "a climbing path was accepted: {}", outcome.message());
-        assert!(outcome.message().contains("climbs"), "{}", outcome.message());
+        assert!(
+            !outcome.is_ok(),
+            "a climbing path was accepted: {}",
+            outcome.message()
+        );
+        assert!(
+            outcome.message().contains("climbs"),
+            "{}",
+            outcome.message()
+        );
     }
 
     /// Containment must not cost the ordinary case. `a/./b` and a plain name
@@ -1692,8 +1763,15 @@ mod tests {
         world.working_dir = Some(PathBuf::from("/srv/models"));
         world.allow_paths_outside_working_dir = true;
 
-        let absolute = if cfg!(windows) { "C:\\tmp\\x.stl" } else { "/tmp/x.stl" };
-        assert_eq!(world.resolve_path(absolute).unwrap(), PathBuf::from(absolute));
+        let absolute = if cfg!(windows) {
+            "C:\\tmp\\x.stl"
+        } else {
+            "/tmp/x.stl"
+        };
+        assert_eq!(
+            world.resolve_path(absolute).unwrap(),
+            PathBuf::from(absolute)
+        );
     }
 
     /// With no working directory there is no boundary to enforce, and a caller
@@ -1702,17 +1780,24 @@ mod tests {
     fn without_a_working_directory_a_path_is_passed_through() {
         let world = world_with_a_box();
         assert!(world.working_dir.is_none());
-        assert_eq!(world.resolve_path("out/x.stl").unwrap(), PathBuf::from("out/x.stl"));
+        assert_eq!(
+            world.resolve_path("out/x.stl").unwrap(),
+            PathBuf::from("out/x.stl")
+        );
     }
 
     #[test]
     fn a_frame_conversion_reports_what_it_changed() {
         let mut world = world_with_a_box();
-        let outcome =
-            world.execute(&Action::new("convert_frame").with("frame", Value::Text("unreal".into())));
+        let outcome = world
+            .execute(&Action::new("convert_frame").with("frame", Value::Text("unreal".into())));
 
         assert!(outcome.is_ok(), "{}", outcome.message());
-        assert!(outcome.message().contains("centimetre"), "{}", outcome.message());
+        assert!(
+            outcome.message().contains("centimetre"),
+            "{}",
+            outcome.message()
+        );
         assert!(
             outcome.message().contains("winding reversed"),
             "{}",
@@ -1725,7 +1810,8 @@ mod tests {
         let mut world = world_with_a_box();
         world.document_mut().meshes[0].reverse_winding();
 
-        let outcome = world.execute(&Action::new("prepare_for").with("target", Value::Text("printing".into())));
+        let outcome = world
+            .execute(&Action::new("prepare_for").with("target", Value::Text("printing".into())));
         assert!(outcome.is_ok(), "{}", outcome.message());
         assert_eq!(
             world.observe().fact(facts::WATERTIGHT),
@@ -1758,7 +1844,10 @@ mod tests {
         );
 
         assert!(outcome.is_ok(), "{}", outcome.message());
-        let before = outcome.data("initial_loss").and_then(Value::as_f64).unwrap();
+        let before = outcome
+            .data("initial_loss")
+            .and_then(Value::as_f64)
+            .unwrap();
         let after = outcome.data("final_loss").and_then(Value::as_f64).unwrap();
         assert!(after < before, "{}", outcome.message());
     }
@@ -1800,7 +1889,11 @@ mod tests {
         assert!(report.is_ok(), "{}", report.message());
         let poor_before = report.data("poor").and_then(Value::as_f64).unwrap();
         let worst_before = report.data("worst_shape").and_then(Value::as_f64).unwrap();
-        assert!(poor_before > 0.0, "the distortion must show up: {}", report.message());
+        assert!(
+            poor_before > 0.0,
+            "the distortion must show up: {}",
+            report.message()
+        );
         assert_eq!(report.data("solver_ready"), Some(&Value::Bool(false)));
 
         let fixed = world.execute(
@@ -1809,7 +1902,10 @@ mod tests {
                 .with("iterations", Value::Int(250)),
         );
         assert!(fixed.is_ok(), "{}", fixed.message());
-        let worst_after = fixed.data("worst_shape_after").and_then(Value::as_f64).unwrap();
+        let worst_after = fixed
+            .data("worst_shape_after")
+            .and_then(Value::as_f64)
+            .unwrap();
         assert!(
             worst_after > worst_before,
             "worst element {worst_before} -> {worst_after}"
@@ -1844,7 +1940,11 @@ mod tests {
 
         assert!(outcome.is_ok(), "{}", outcome.message());
         assert!(
-            outcome.data("max_deviation").and_then(Value::as_f64).unwrap() < 1e-12,
+            outcome
+                .data("max_deviation")
+                .and_then(Value::as_f64)
+                .unwrap()
+                < 1e-12,
             "{}",
             outcome.message()
         );
@@ -1866,7 +1966,13 @@ mod tests {
                 .with("reference", Value::id(ids[1])),
         );
         assert!(outcome.is_ok(), "{}", outcome.message());
-        assert!(outcome.data("max_deviation").and_then(Value::as_f64).unwrap() > 1.0);
+        assert!(
+            outcome
+                .data("max_deviation")
+                .and_then(Value::as_f64)
+                .unwrap()
+                > 1.0
+        );
     }
 
     #[test]
@@ -1875,9 +1981,9 @@ mod tests {
         // which would otherwise pass silently for ever.
         let world = world_with_a_box();
         for invariant in &world.ontology().invariants {
-            world
-                .check_invariant(&invariant.id)
-                .unwrap_or_else(|e| panic!("`{}` is not satisfied on a clean world: {e}", invariant.id));
+            world.check_invariant(&invariant.id).unwrap_or_else(|e| {
+                panic!("`{}` is not satisfied on a clean world: {e}", invariant.id)
+            });
         }
         assert!(world.check_invariant("invented_invariant").is_err());
     }
@@ -1899,7 +2005,15 @@ mod tests {
         world.execute(&Action::new("convert_frame").with("frame", Value::Text("gltf".into())));
 
         let outcome = world.execute(&Action::new("history"));
-        assert!(outcome.message().contains("add_primitive"), "{}", outcome.message());
-        assert!(outcome.message().contains("convert_frame"), "{}", outcome.message());
+        assert!(
+            outcome.message().contains("add_primitive"),
+            "{}",
+            outcome.message()
+        );
+        assert!(
+            outcome.message().contains("convert_frame"),
+            "{}",
+            outcome.message()
+        );
     }
 }

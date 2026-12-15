@@ -203,30 +203,55 @@ fn main() {
         println!();
     }
 
-    probe("element quality", &meshes, Some((&control, Expected::Linear)), |mesh| {
-        igc_ops::quality_report(mesh, 0.3);
-    });
+    probe(
+        "element quality",
+        &meshes,
+        Some((&control, Expected::Linear)),
+        |mesh| {
+            igc_ops::quality_report(mesh, 0.3);
+        },
+    );
 
-    probe("mass properties", &meshes, Some((&control, Expected::Linear)), |mesh| {
-        let _ = igc_ops::mass_properties(mesh, 1.0);
-    });
+    probe(
+        "mass properties",
+        &meshes,
+        Some((&control, Expected::Linear)),
+        |mesh| {
+            let _ = igc_ops::mass_properties(mesh, 1.0);
+        },
+    );
 
-    probe("topology", &meshes, Some((&control, Expected::Linear)), |mesh| {
-        igc_geom::Adjacency::build(mesh);
-    });
+    probe(
+        "topology",
+        &meshes,
+        Some((&control, Expected::Linear)),
+        |mesh| {
+            igc_geom::Adjacency::build(mesh);
+        },
+    );
 
     // `workflow_bench` flags this one now that its allowance is calibrated.
     // It is the only stage here that is not meant to be linear: a tree build
     // sorts, so its per-element cost should grow about like log n -- x1.47
     // across this range -- on top of whatever the control shows.
-    probe("build BVH", &meshes, Some((&control, Expected::LinearLog)), |mesh| {
-        let _ = igc_ops::Bvh::build(mesh);
-    });
+    probe(
+        "build BVH",
+        &meshes,
+        Some((&control, Expected::LinearLog)),
+        |mesh| {
+            let _ = igc_ops::Bvh::build(mesh);
+        },
+    );
 
-    probe("repair", &meshes, Some((&control, Expected::Linear)), |mesh| {
-        let mut m = mesh.clone();
-        let _ = igc_ops::repair(&mut m, mesh.tolerance());
-    });
+    probe(
+        "repair",
+        &meshes,
+        Some((&control, Expected::Linear)),
+        |mesh| {
+            let mut m = mesh.clone();
+            let _ = igc_ops::repair(&mut m, mesh.tolerance());
+        },
+    );
 
     // ------------------------------------------------------------------
     // All three suspects build an `Adjacency`, so the question narrowed to one
@@ -240,12 +265,22 @@ fn main() {
     // vector, sort it, and walk the runs. Same grouping, one allocation, and a
     // linear cache-friendly pass instead of many scattered small ones.
     println!();
-    probe("adjacency (flat)", &meshes, Some((&control, Expected::Linear)), |mesh| {
-        igc_geom::Adjacency::build(mesh);
-    });
-    probe("edges by sorting", &meshes, Some((&control, Expected::Linear)), |mesh| {
-        std::hint::black_box(group_edges_by_sorting(mesh));
-    });
+    probe(
+        "adjacency (flat)",
+        &meshes,
+        Some((&control, Expected::Linear)),
+        |mesh| {
+            igc_geom::Adjacency::build(mesh);
+        },
+    );
+    probe(
+        "edges by sorting",
+        &meshes,
+        Some((&control, Expected::Linear)),
+        |mesh| {
+            std::hint::black_box(group_edges_by_sorting(mesh));
+        },
+    );
 
     println!(
         "\n   `repair` clones its mesh, so its row includes an allocation and a\n   \
@@ -253,7 +288,6 @@ fn main() {
          but it is not evidence about the repair algorithm's complexity."
     );
 }
-
 
 /// The edge grouping an `Adjacency` performs, done by sorting instead.
 ///

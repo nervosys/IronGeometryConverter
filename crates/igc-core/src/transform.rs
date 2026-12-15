@@ -223,7 +223,10 @@ mod tests {
         let back = Transform::from_mat4(&t.to_mat4());
         approx(back.translation, t.translation);
         approx(back.scale, t.scale);
-        approx(back.rotation.rotate(Vec3::unit_x()), t.rotation.rotate(Vec3::unit_x()));
+        approx(
+            back.rotation.rotate(Vec3::unit_x()),
+            t.rotation.rotate(Vec3::unit_x()),
+        );
     }
 
     #[test]
@@ -232,7 +235,10 @@ mod tests {
         let t = Transform::from_mat4(&m);
         assert!(t.flips_orientation());
         // Sign is folded into x by convention, but the action is the same.
-        approx(t.transform_point(Vec3::new(1.0, 1.0, 1.0)), Vec3::new(1.0, 1.0, -1.0));
+        approx(
+            t.transform_point(Vec3::new(1.0, 1.0, 1.0)),
+            Vec3::new(1.0, 1.0, -1.0),
+        );
     }
 
     #[test]

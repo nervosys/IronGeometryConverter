@@ -164,7 +164,9 @@ impl<S: Scalar> NurbsCurve<S> {
     pub fn validate(&self) -> Result<()> {
         let n = self.control_points.len();
         if self.degree == 0 {
-            return Err(IronError::invalid_geometry("curve degree must be at least 1"));
+            return Err(IronError::invalid_geometry(
+                "curve degree must be at least 1",
+            ));
         }
         if n <= self.degree {
             return Err(IronError::invalid_geometry(format!(
@@ -446,7 +448,12 @@ impl<S: Scalar> NurbsSurface<S> {
         let mut indices = Vec::with_capacity(nu * nv * 4);
         for i in 0..nu {
             for j in 0..nv {
-                indices.extend_from_slice(&[at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]);
+                indices.extend_from_slice(&[
+                    at(i, j),
+                    at(i + 1, j),
+                    at(i + 1, j + 1),
+                    at(i, j + 1),
+                ]);
             }
         }
         Mesh::from_polygons(positions, indices, &vec![4u32; nu * nv]).with_name("nurbs_surface")
@@ -486,7 +493,11 @@ mod tests {
         let curve = NurbsCurve::b_spline(1, pts.clone()).unwrap();
         let (lo, hi) = curve.domain();
         approx(curve.evaluate(lo.lerp(hi, 0.5)), pts[1], 1e-12);
-        approx(curve.evaluate(lo.lerp(hi, 0.25)), Vec3::new(0.5, 0.0, 0.0), 1e-12);
+        approx(
+            curve.evaluate(lo.lerp(hi, 0.25)),
+            Vec3::new(0.5, 0.0, 0.0),
+            1e-12,
+        );
     }
 
     #[test]
@@ -661,13 +672,20 @@ mod tests {
                 } else {
                     Var::constant(0.0)
                 };
-                pts.push(Vec3::new(Var::constant(i as f64), y, Var::constant(j as f64)));
+                pts.push(Vec3::new(
+                    Var::constant(i as f64),
+                    y,
+                    Var::constant(j as f64),
+                ));
             }
         }
         let handle = handle.unwrap();
         let s = NurbsSurface::b_spline(3, 3, 4, 4, pts).unwrap();
 
-        let g = s.evaluate(Var::constant(0.3), Var::constant(0.3)).y().backward();
+        let g = s
+            .evaluate(Var::constant(0.3), Var::constant(0.3))
+            .y()
+            .backward();
         let influence = g.wrt(handle);
         assert!(
             influence > 0.05,
@@ -676,7 +694,10 @@ mod tests {
 
         // And a point far away in parameter space is barely affected, because
         // the B-spline basis has local support.
-        let g_far = s.evaluate(Var::constant(0.95), Var::constant(0.95)).y().backward();
+        let g_far = s
+            .evaluate(Var::constant(0.95), Var::constant(0.95))
+            .y()
+            .backward();
         assert!(
             g_far.wrt(handle).abs() < influence * 0.05,
             "basis support is not local: {} vs {influence}",
@@ -686,11 +707,9 @@ mod tests {
 
     #[test]
     fn tangent_points_along_a_straight_curve() {
-        let curve = NurbsCurve::b_spline(
-            1,
-            vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
-        )
-        .unwrap();
+        let curve =
+            NurbsCurve::b_spline(1, vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)])
+                .unwrap();
         let t = curve.tangent(0.5).normalize_or(Vec3::zero());
         approx(t, Vec3::unit_x(), 1e-6);
     }
