@@ -5,7 +5,7 @@ All notable changes to this project are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Before 1.0, a minor version may
 break the public API.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-15
 
 ### Breaking
 
@@ -70,4 +70,5 @@ replacement into published crates, so a project depending on the `igc-*`
 crates from crates.io gets upstream `encoding_rs`, whose WHATWG index data is
 BSD-3-Clause, unless it applies the same `[patch.crates-io]` itself.
 
+[0.2.0]: https://github.com/nervosys/IronGeometryConverter/releases/tag/v0.2.0
 [0.1.0]: https://github.com/nervosys/IronGeometryConverter/releases/tag/v0.1.0
