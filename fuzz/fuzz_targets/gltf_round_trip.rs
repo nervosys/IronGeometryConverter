@@ -39,7 +39,11 @@ fuzz_target!(|data: &[u8]| {
         let back = registry
             .read_as(target, &bytes, &ImportContext::default())
             .expect("the glTF writer produced a file its own reader refuses");
-        assert_eq!(back.statistics().faces, faces, "triangles lost writing {target:?}");
+        assert_eq!(
+            back.statistics().faces,
+            faces,
+            "triangles lost writing {target:?}"
+        );
         let back_points: usize = back.clouds.iter().map(|c| c.positions.len()).sum();
         assert_eq!(back_points, points, "points lost writing {target:?}");
     }

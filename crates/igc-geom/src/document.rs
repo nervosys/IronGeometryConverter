@@ -6,9 +6,7 @@ use crate::mesh::Mesh;
 use crate::nurbs::{NurbsCurve, NurbsSurface};
 use crate::scene::{GeometryRef, Material, Node, Scene};
 use igc_autodiff::Scalar;
-use igc_core::{
-    Aabb3, CoordinateFrame, EntityId, IdAllocator, IronError, Result, Tolerance,
-};
+use igc_core::{Aabb3, CoordinateFrame, EntityId, IdAllocator, IronError, Result, Tolerance};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -395,8 +393,7 @@ mod tests {
         let mut doc = Document::<f64>::default();
         let id = doc.add_mesh(primitives::box_mesh(Vec3::splat(1.0)));
         let mut node = Node::new("far");
-        node.transform =
-            igc_core::Transform::from_translation(Vec3::new(100.0, 0.0, 0.0));
+        node.transform = igc_core::Transform::from_translation(Vec3::new(100.0, 0.0, 0.0));
         node.geometry.push(GeometryRef::Mesh(id));
         doc.scene.add(node, None).unwrap();
 
@@ -438,7 +435,11 @@ mod tests {
         let entry = doc.provenance.last().unwrap();
         assert_eq!(entry.operation, "convert_frame");
         assert!(entry.detail.contains("centimetre"), "{}", entry.detail);
-        assert!(entry.detail.contains("winding reversed"), "{}", entry.detail);
+        assert!(
+            entry.detail.contains("winding reversed"),
+            "{}",
+            entry.detail
+        );
     }
 
     #[test]

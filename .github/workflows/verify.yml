@@ -57,7 +57,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -77,6 +77,15 @@ jobs:
       # warns and is ignored enforces nothing — and the lints are gone.
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Both the workspace and the fuzz crate, which is a workspace of its own.
+      # bash on every runner: Windows' PowerShell would report only the exit
+      # status of the second command.
+      - name: Format
+        shell: bash
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
 
   bindings:
     name: bindings and plugins

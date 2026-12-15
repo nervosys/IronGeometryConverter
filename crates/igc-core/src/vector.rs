@@ -12,7 +12,9 @@
 
 use igc_autodiff::Scalar;
 use serde::{Deserialize, Serialize};
-use std::ops::{Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign};
+use std::ops::{
+    Add, AddAssign, Div, DivAssign, Index, IndexMut, Mul, MulAssign, Neg, Sub, SubAssign,
+};
 
 /// A point or direction in 3-space.
 ///
@@ -161,7 +163,11 @@ impl<S: Scalar> Vec3<S> {
 
     /// Componentwise product. Used for non-uniform scale.
     pub fn mul_elementwise(self, rhs: Self) -> Self {
-        Self::new(self.c[0] * rhs.c[0], self.c[1] * rhs.c[1], self.c[2] * rhs.c[2])
+        Self::new(
+            self.c[0] * rhs.c[0],
+            self.c[1] * rhs.c[1],
+            self.c[2] * rhs.c[2],
+        )
     }
 
     pub fn lerp(self, rhs: Self, t: S) -> Self {

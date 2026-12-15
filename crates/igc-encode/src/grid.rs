@@ -112,7 +112,11 @@ pub struct GridSpec {
 
 impl GridSpec {
     pub fn new(resolution: usize) -> Self {
-        Self { resolution, half_extent: 1.0, truncate: None }
+        Self {
+            resolution,
+            half_extent: 1.0,
+            truncate: None,
+        }
     }
 
     /// Compute exact distances only within `band` of the surface.
@@ -153,7 +157,10 @@ impl GridSpec {
         if !self.half_extent.is_finite() || self.half_extent <= 0.0 {
             return Err(IronError::invalid_parameter(
                 "half_extent",
-                format!("must be a positive, finite number; got {}", self.half_extent),
+                format!(
+                    "must be a positive, finite number; got {}",
+                    self.half_extent
+                ),
             ));
         }
         if self.cell_count() > MAX_GRID_CELLS {
@@ -263,7 +270,12 @@ pub fn sdf_grid<S: Scalar>(
         Some(band) => truncated_values(&spec, &queries, mesh, field, normalization, band)?,
     };
 
-    Ok(Grid { spec, field: Field::SignedDistance, normalization: *normalization, values })
+    Ok(Grid {
+        spec,
+        field: Field::SignedDistance,
+        normalization: *normalization,
+        values,
+    })
 }
 
 /// The truncated field: exact inside the band, saturated outside it.
@@ -373,12 +385,24 @@ fn connected_regions(spec: &GridSpec, far: &[bool]) -> Regions {
                             stack.push((nx, ny, nz));
                         }
                     };
-                    if cx > 0 { visit(cx - 1, cy, cz, &mut stack); }
-                    if cx + 1 < n { visit(cx + 1, cy, cz, &mut stack); }
-                    if cy > 0 { visit(cx, cy - 1, cz, &mut stack); }
-                    if cy + 1 < n { visit(cx, cy + 1, cz, &mut stack); }
-                    if cz > 0 { visit(cx, cy, cz - 1, &mut stack); }
-                    if cz + 1 < n { visit(cx, cy, cz + 1, &mut stack); }
+                    if cx > 0 {
+                        visit(cx - 1, cy, cz, &mut stack);
+                    }
+                    if cx + 1 < n {
+                        visit(cx + 1, cy, cz, &mut stack);
+                    }
+                    if cy > 0 {
+                        visit(cx, cy - 1, cz, &mut stack);
+                    }
+                    if cy + 1 < n {
+                        visit(cx, cy + 1, cz, &mut stack);
+                    }
+                    if cz > 0 {
+                        visit(cx, cy, cz - 1, &mut stack);
+                    }
+                    if cz + 1 < n {
+                        visit(cx, cy, cz + 1, &mut stack);
+                    }
                 }
             }
         }
@@ -415,7 +439,12 @@ pub fn occupancy_grid(
         })
         .collect();
 
-    Ok(Grid { spec, field: Field::Occupancy, normalization: *normalization, values })
+    Ok(Grid {
+        spec,
+        field: Field::Occupancy,
+        normalization: *normalization,
+        values,
+    })
 }
 
 #[cfg(test)]
@@ -498,7 +527,10 @@ mod tests {
 
         // A cube fitted to [-1,1]^3 fills its own grid, so every cell centre is
         // inside it and every distance is negative.
-        assert!(g.values.iter().all(|v| *v < 0.0), "a cell outside its own bounding cube");
+        assert!(
+            g.values.iter().all(|v| *v < 0.0),
+            "a cell outside its own bounding cube"
+        );
 
         // Widening the grid past the model must put the outer shell outside.
         let wide = sdf_grid(&mesh, GridSpec::new(16).with_half_extent(2.0), &n, &f).unwrap();
@@ -633,7 +665,11 @@ mod tests {
         let g = sdf_grid(&mesh, spec, &n, &f).unwrap();
 
         // Dead centre is deep inside; the corner cell is well outside.
-        assert!(g.at(10, 10, 10) < 0.0, "the centre came out {}", g.at(10, 10, 10));
+        assert!(
+            g.at(10, 10, 10) < 0.0,
+            "the centre came out {}",
+            g.at(10, 10, 10)
+        );
         assert!(g.at(0, 0, 0) > 0.0, "the corner came out {}", g.at(0, 0, 0));
     }
 

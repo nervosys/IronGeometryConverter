@@ -196,12 +196,20 @@ fn main() -> igc_core::Result<()> {
             measure("topology", faces, "tri", Some(Expected::Linear), || {
                 igc_geom::Adjacency::build(&mesh).report(&mesh)
             }),
-            measure("mass properties", faces, "tri", Some(Expected::Linear), || {
-                igc_ops::mass_properties(&mesh, 1.0)
-            }),
-            measure("element quality", faces, "tri", Some(Expected::Linear), || {
-                igc_ops::quality_report(&mesh, 0.3)
-            }),
+            measure(
+                "mass properties",
+                faces,
+                "tri",
+                Some(Expected::Linear),
+                || igc_ops::mass_properties(&mesh, 1.0),
+            ),
+            measure(
+                "element quality",
+                faces,
+                "tri",
+                Some(Expected::Linear),
+                || igc_ops::quality_report(&mesh, 0.3),
+            ),
             measure("repair", faces, "tri", Some(Expected::Linear), || {
                 let mut m = mesh.clone();
                 igc_ops::repair(&mut m, mesh.tolerance())
@@ -209,9 +217,13 @@ fn main() -> igc_core::Result<()> {
             measure("build BVH", faces, "tri", Some(Expected::LinearLog), || {
                 igc_ops::Bvh::build(&mesh)
             }),
-            measure("surface samples 16k", faces, "tri", Some(Expected::Linear), || {
-                igc_encode::sample_surface(&mesh, 16_384, 0)
-            }),
+            measure(
+                "surface samples 16k",
+                faces,
+                "tri",
+                Some(Expected::Linear),
+                || igc_encode::sample_surface(&mesh, 16_384, 0),
+            ),
         ];
 
         for m in &here {
@@ -235,7 +247,10 @@ fn main() -> igc_core::Result<()> {
     let frame = Normalization::fit(&fixed_mesh, Canonical::UnitCube)?;
     let field = SignedDistance::build(&fixed_mesh)?;
 
-    println!("   resolution sweep, against a fixed {}-triangle mesh:", fixed_mesh.num_faces());
+    println!(
+        "   resolution sweep, against a fixed {}-triangle mesh:",
+        fixed_mesh.num_faces()
+    );
     for resolution in [16usize, 32, 48] {
         let spec = GridSpec::new(resolution).with_half_extent(1.1);
         let cells = resolution.pow(3);
@@ -313,12 +328,13 @@ fn scaling(results: &[Measurement], sizes: &[usize]) {
     let (smallest, largest) = (sizes[0], sizes[sizes.len() - 1]);
 
     for stage in seen {
-        let series: Vec<&Measurement> =
-            results.iter().filter(|m| m.stage == stage).collect();
+        let series: Vec<&Measurement> = results.iter().filter(|m| m.stage == stage).collect();
         if series.len() < 2 {
             continue;
         }
-        let Some(expected) = series[0].expected else { continue };
+        let Some(expected) = series[0].expected else {
+            continue;
+        };
 
         let first = series[0].per_element_ns();
         let last = series[series.len() - 1].per_element_ns();

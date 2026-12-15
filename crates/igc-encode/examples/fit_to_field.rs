@@ -121,9 +121,7 @@ fn main() -> Result<()> {
     // are never computed rather than computed and thrown away. The cell
     // diagonal here is 0.180, comfortably inside the 0.25 band the
     // truncation requires.
-    let spec = GridSpec::new(24)
-        .with_half_extent(1.25)
-        .truncated_at(BAND);
+    let spec = GridSpec::new(24).with_half_extent(1.25).truncated_at(BAND);
 
     let target: Vec<f64> = {
         let field = SignedDistance::build(&target_mesh)?;

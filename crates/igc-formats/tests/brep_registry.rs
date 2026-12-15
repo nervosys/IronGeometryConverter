@@ -29,7 +29,9 @@ fn read(name: &str) -> Option<(Document<f64>, Format)> {
     let (document, detection) = Registry::with_builtins()
         .read(&bytes, &ImportContext::default())
         .unwrap_or_else(|e| panic!("{name}: {e}"));
-    document.validate().unwrap_or_else(|e| panic!("{name}: {e}"));
+    document
+        .validate()
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
     Some((document, detection.format))
 }
 
@@ -59,5 +61,8 @@ fn text_and_binary_f3d_read_alike() {
     };
     assert_eq!((f1, f2), (Format::OcctBrep, Format::OcctBrep));
     let (a, b) = (area(&text), area(&binary));
-    assert!((a - 55.0189).abs() < 1e-3 && (a - b).abs() < 1e-9, "{a} vs {b}");
+    assert!(
+        (a - 55.0189).abs() < 1e-3 && (a - b).abs() < 1e-9,
+        "{a} vs {b}"
+    );
 }

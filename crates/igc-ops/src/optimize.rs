@@ -198,9 +198,7 @@ where
         }
     };
     let step = settings.relative_step * scale;
-    let trust = constraints
-        .max_relative_displacement
-        .map(|r| r * scale);
+    let trust = constraints.max_relative_displacement.map(|r| r * scale);
 
     let n = mesh.num_vertices() * 3;
     let mut first_moment = vec![0.0f64; n];
@@ -234,8 +232,10 @@ where
             drop(scope);
             return Err(IronError::numerical(
                 "minimize",
-                format!("the loss became {current} at iteration {iteration}; \
-                         a degenerate face or an unscaled loss term is the usual cause"),
+                format!(
+                    "the loss became {current} at iteration {iteration}; \
+                         a degenerate face or an unscaled loss term is the usual cause"
+                ),
             ));
         }
 
@@ -335,7 +335,11 @@ where
 /// without rewriting the objective.
 pub struct Objective {
     #[allow(clippy::type_complexity)]
-    terms: Vec<(String, f64, Box<dyn Fn(&Mesh<Var>, &igc_geom::Adjacency, &Norm) -> Result<Var>>)>,
+    terms: Vec<(
+        String,
+        f64,
+        Box<dyn Fn(&Mesh<Var>, &igc_geom::Adjacency, &Norm) -> Result<Var>>,
+    )>,
 }
 
 /// The model's own size, so every term can be made dimensionless.
@@ -460,7 +464,13 @@ impl Objective {
             cloud
                 .positions
                 .iter()
-                .map(|p| Vec3::new(Var::constant(p.x()), Var::constant(p.y()), Var::constant(p.z())))
+                .map(|p| {
+                    Vec3::new(
+                        Var::constant(p.x()),
+                        Var::constant(p.y()),
+                        Var::constant(p.z()),
+                    )
+                })
                 .collect(),
         );
         self.term("fit_to_cloud", weight, move |m, _, norm| {
@@ -485,7 +495,11 @@ impl Objective {
             // the target is what the caller actually asked to hold, and the two
             // differ whenever a caller asks for a volume the mesh does not
             // currently have.
-            let scale = if target.abs() > 1e-12 { target.abs() } else { 1.0 };
+            let scale = if target.abs() > 1e-12 {
+                target.abs()
+            } else {
+                1.0
+            };
             let difference = (m.signed_volume() - Var::constant(target)) / Var::constant(scale);
             Ok(difference * difference)
         })
@@ -581,7 +595,11 @@ mod tests {
             )
             .unwrap();
 
-            assert!(!report.diverged(), "diverged at scale {scale}: {}", report.summary());
+            assert!(
+                !report.diverged(),
+                "diverged at scale {scale}: {}",
+                report.summary()
+            );
             improvements.push(report.improvement());
         }
 
@@ -646,7 +664,11 @@ mod tests {
             ..report
         };
         assert!(!fine.diverged());
-        assert!(fine.summary().contains("50.0% better"), "{}", fine.summary());
+        assert!(
+            fine.summary().contains("50.0% better"),
+            "{}",
+            fine.summary()
+        );
     }
 
     #[test]
@@ -672,7 +694,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(report.final_loss < report.initial_loss, "{}", report.summary());
+        assert!(
+            report.final_loss < report.initial_loss,
+            "{}",
+            report.summary()
+        );
         assert!(crate::smooth::laplacian_energy(&mesh) < before);
         mesh.validate().unwrap();
     }
@@ -703,8 +729,8 @@ mod tests {
         assert!(report.improvement() > 0.5, "{}", report.summary());
 
         // The mean radius should have moved most of the way from 1.3 to 1.
-        let mean = mesh.positions.iter().map(|p| p.length()).sum::<f64>()
-            / mesh.num_vertices() as f64;
+        let mean =
+            mesh.positions.iter().map(|p| p.length()).sum::<f64>() / mesh.num_vertices() as f64;
         assert!(mean < 1.15, "mean radius is still {mean}");
         assert!(mean > 0.9, "overshot to {mean}");
     }
@@ -801,7 +827,10 @@ mod tests {
 
         let loose = (unconstrained.signed_volume() - volume).abs();
         let held = (constrained.signed_volume() - volume).abs();
-        assert!(held < loose, "constrained drifted {held}, unconstrained {loose}");
+        assert!(
+            held < loose,
+            "constrained drifted {held}, unconstrained {loose}"
+        );
     }
 
     #[test]
@@ -824,7 +853,11 @@ mod tests {
 
         assert!(report.converged, "{}", report.summary());
         assert!(report.iterations_run < 500);
-        assert!(report.stopped_because.contains("gradient"), "{}", report.summary());
+        assert!(
+            report.stopped_because.contains("gradient"),
+            "{}",
+            report.summary()
+        );
     }
 
     #[test]
@@ -839,7 +872,10 @@ mod tests {
         assert_eq!(objective.term_names(), vec!["smoothness", "even_edges"]);
         assert_eq!(parts.len(), 2);
         assert!(parts.iter().all(|(_, v)| v.is_finite()));
-        assert!(parts[1].1 > parts[0].1, "the heavily weighted term should dominate");
+        assert!(
+            parts[1].1 > parts[0].1,
+            "the heavily weighted term should dominate"
+        );
     }
 
     #[test]

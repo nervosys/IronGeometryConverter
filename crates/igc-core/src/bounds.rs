@@ -197,7 +197,11 @@ impl<S: Scalar> Aabb3<S> {
 /// single triangle — and it must normalise to a degenerate-but-finite
 /// coordinate rather than poisoning the whole point.
 fn safe_div<S: Scalar>(a: S, b: S) -> S {
-    if b.value().abs() > 0.0 { a / b } else { S::ZERO }
+    if b.value().abs() > 0.0 {
+        a / b
+    } else {
+        S::ZERO
+    }
 }
 
 impl<S: Scalar> Default for Aabb3<S> {
@@ -266,8 +270,8 @@ mod tests {
 
     #[test]
     fn rotating_a_box_grows_it() {
-        use crate::quaternion::Quat;
         use crate::matrix::Mat3;
+        use crate::quaternion::Quat;
         let unit = Aabb3::from_points([Vec3::<f64>::zero(), Vec3::one()]);
         let m = Mat4::from_linear_translation(
             Quat::from_axis_angle(Vec3::unit_z(), std::f64::consts::FRAC_PI_4).to_mat3(),

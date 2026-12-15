@@ -202,8 +202,8 @@ pub fn mass_properties_unchecked<S: Scalar>(mesh: &Mesh<S>, density: f64) -> Mas
     let about_origin = about_origin.scaled(S::from_f64(density));
 
     // Parallel axis, to move it from the origin to the centre of mass.
-    let displacement = Mat3::from_diagonal(Vec3::splat(centre.length_squared()))
-        - Mat3::outer(centre, centre);
+    let displacement =
+        Mat3::from_diagonal(Vec3::splat(centre.length_squared())) - Mat3::outer(centre, centre);
     let inertia = about_origin - displacement.scaled(mass);
 
     MassProperties {
@@ -348,7 +348,12 @@ mod tests {
         let sphere = primitives::sphere_mesh::<f64>(radius, 96, 48);
         let properties = mass_properties(&sphere, 1.0).unwrap();
 
-        approx(properties.volume, 4.0 / 3.0 * PI * radius.powi(3), 2e-3, "volume");
+        approx(
+            properties.volume,
+            4.0 / 3.0 * PI * radius.powi(3),
+            2e-3,
+            "volume",
+        );
         let expected = 0.4 * properties.mass * radius * radius;
         for axis in 0..3 {
             approx(properties.inertia.at(axis, axis), expected, 5e-3, "moment");
@@ -368,8 +373,18 @@ mod tests {
         let transverse = properties.mass * (3.0 * radius * radius + height * height) / 12.0;
 
         approx(properties.inertia.at(2, 2), axial, 5e-3, "axial moment");
-        approx(properties.inertia.at(0, 0), transverse, 5e-3, "transverse moment");
-        approx(properties.inertia.at(1, 1), transverse, 5e-3, "transverse moment");
+        approx(
+            properties.inertia.at(0, 0),
+            transverse,
+            5e-3,
+            "transverse moment",
+        );
+        approx(
+            properties.inertia.at(1, 1),
+            transverse,
+            5e-3,
+            "transverse moment",
+        );
     }
 
     #[test]
@@ -560,7 +575,10 @@ mod tests {
         let solid = mass_properties(&outer, 1.0).unwrap();
         let hollow = mass_properties_unchecked(&tube, 1.0);
 
-        assert!(hollow.mass < solid.mass * 0.25, "the tube should be much lighter");
+        assert!(
+            hollow.mass < solid.mass * 0.25,
+            "the tube should be much lighter"
+        );
         // Axial moment per unit mass: m r²/2 for the solid, closer to m r² here.
         let solid_ratio = solid.inertia.at(2, 2) / solid.mass;
         let hollow_ratio = hollow.inertia.at(2, 2) / hollow.mass;

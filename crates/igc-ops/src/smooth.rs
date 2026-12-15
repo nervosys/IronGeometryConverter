@@ -120,12 +120,7 @@ fn laplacian_target<S: Scalar>(
 /// neighbour — which on a poorly shaped mesh compounds into vertices flying off
 /// after a few iterations. Clamping costs a little accuracy on obtuse meshes and
 /// buys unconditional stability.
-fn cotangent_weight<S: Scalar>(
-    mesh: &Mesh<S>,
-    adjacency: &Adjacency,
-    a: u32,
-    b: u32,
-) -> S {
+fn cotangent_weight<S: Scalar>(mesh: &Mesh<S>, adjacency: &Adjacency, a: u32, b: u32) -> S {
     let mut total = S::ZERO;
     let pa = mesh.position(a);
     let pb = mesh.position(b);
@@ -343,8 +338,14 @@ mod tests {
     #[test]
     fn taubin_refuses_parameters_that_would_not_cancel() {
         let mut mesh = primitives::sphere_mesh::<f64>(1.0, 8, 4);
-        assert!(taubin(&mut mesh, 1, 0.5, -0.4).is_err(), "|mu| must exceed lambda");
-        assert!(taubin(&mut mesh, 1, 0.5, 0.5).is_err(), "mu must be negative");
+        assert!(
+            taubin(&mut mesh, 1, 0.5, -0.4).is_err(),
+            "|mu| must exceed lambda"
+        );
+        assert!(
+            taubin(&mut mesh, 1, 0.5, 0.5).is_err(),
+            "mu must be negative"
+        );
     }
 
     #[test]

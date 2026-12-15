@@ -1,0 +1,5 @@
+# Formatting-only commits, for `git blame --ignore-revs-file` (GitHub reads
+# this file by default).
+
+# Format the workspace and the fuzz crate with rustfmt
+a0296ebfc1dbb816ca001d3ca5c13bba163a371d

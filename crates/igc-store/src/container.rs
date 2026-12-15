@@ -194,11 +194,7 @@ impl IgxWriter {
     /// The store is separate from the archive so an archive can be written for
     /// transport while the same buffers populate a local cache — with no second
     /// encode, since both take the same bytes.
-    pub fn write(
-        &self,
-        tiles: &TileSet<f64>,
-        store: Option<&dyn ChunkStore>,
-    ) -> Result<Manifest> {
+    pub fn write(&self, tiles: &TileSet<f64>, store: Option<&dyn ChunkStore>) -> Result<Manifest> {
         // Encode everything first so the manifest can carry real offsets, which
         // is what lets it sit at the front of the file.
         let mut payload: Vec<u8> = Vec::new();
@@ -369,7 +365,6 @@ impl IgxReader {
     }
 
     fn from_source(mut file: Box<dyn Source>, len: u64, path: PathBuf) -> Result<Self> {
-
         let mut magic = [0u8; 8];
         file.read_exact(&mut magic)
             .map_err(|e| IronError::io("reading archive header", &path, e))?;
@@ -572,9 +567,13 @@ impl IgxReader {
     pub fn verify(&mut self) -> Result<()> {
         for index in 0..self.tile_count() {
             let entry = self.manifest.tiles[index].clone();
-            for reference in [Some(&entry.positions), Some(&entry.indices), entry.face_sizes.as_ref()]
-                .into_iter()
-                .flatten()
+            for reference in [
+                Some(&entry.positions),
+                Some(&entry.indices),
+                entry.face_sizes.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
             {
                 let bytes = self.read_buffer(reference)?;
                 let actual = ChunkId::of(&bytes);
@@ -592,10 +591,7 @@ impl IgxReader {
 
 /// Bounds covering a whole model, for a query that wants everything.
 pub fn everywhere() -> Aabb3<f64> {
-    Aabb3::new(
-        Vec3::splat(f64::NEG_INFINITY),
-        Vec3::splat(f64::INFINITY),
-    )
+    Aabb3::new(Vec3::splat(f64::NEG_INFINITY), Vec3::splat(f64::INFINITY))
 }
 
 #[cfg(test)]
@@ -684,7 +680,9 @@ mod tests {
             m["tiles"][0]["indices"]["length"] = (1u64 << 60).into();
         });
         let mut reader = IgxReader::open(&path).unwrap();
-        let err = reader.read_tile(0).expect_err("2^60-byte reference accepted");
+        let err = reader
+            .read_tile(0)
+            .expect_err("2^60-byte reference accepted");
         let _ = std::fs::remove_file(&path);
         assert!(err.to_string().contains("outside the archive"), "{err}");
     }
@@ -713,7 +711,9 @@ mod tests {
             m["tiles"][0]["indices"]["offset"] = 1_000_000_000u64.into();
         });
         let mut reader = IgxReader::open(&path).unwrap();
-        let err = reader.read_tile(0).expect_err("reference past EOF accepted");
+        let err = reader
+            .read_tile(0)
+            .expect_err("reference past EOF accepted");
         let _ = std::fs::remove_file(&path);
         assert!(err.to_string().contains("outside the archive"), "{err}");
     }

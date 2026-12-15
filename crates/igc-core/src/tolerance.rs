@@ -138,7 +138,10 @@ mod tests {
         let t_bridge = Tolerance::for_bounds(&bridge);
         let t_mems = Tolerance::for_bounds(&mems);
 
-        assert!(t_bridge.linear > t_mems.linear * 1e5, "scales with the model");
+        assert!(
+            t_bridge.linear > t_mems.linear * 1e5,
+            "scales with the model"
+        );
         // A micrometre gap is nothing on a 100 m bridge and everything on a
         // 100 um part.
         assert!(t_bridge.is_zero(1e-6));

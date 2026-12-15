@@ -207,10 +207,7 @@ impl fmt::Display for ActionError {
                 name,
                 ty,
                 description,
-            } => write!(
-                f,
-                "`{operation}` requires `{name}` ({ty}): {description}"
-            ),
+            } => write!(f, "`{operation}` requires `{name}` ({ty}): {description}"),
             Self::BadArgument {
                 operation,
                 name,
@@ -323,7 +320,9 @@ mod tests {
 
     #[test]
     fn a_wildly_different_name_gets_no_misleading_suggestion() {
-        let err = Action::new("launch_rocket").validate(&ontology()).unwrap_err();
+        let err = Action::new("launch_rocket")
+            .validate(&ontology())
+            .unwrap_err();
         assert!(!err.to_string().contains("did you mean"), "{err}");
     }
 

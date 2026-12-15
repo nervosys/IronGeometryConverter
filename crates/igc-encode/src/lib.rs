@@ -85,6 +85,4 @@ pub use loss::{mean_surface_distance, sampled_chamfer};
 pub use normalize::{Canonical, Normalization};
 pub use sample::{MAX_SAMPLES, SurfaceSamples, sample_surface};
 pub use sdf::{SignedDistance, signed_distances, unsigned_distances};
-pub use tensor::{
-    ArrayEntry, Dtype, Encoding, Manifest, Tensor, encode_grid, encode_samples,
-};
+pub use tensor::{ArrayEntry, Dtype, Encoding, Manifest, Tensor, encode_grid, encode_samples};

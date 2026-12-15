@@ -270,7 +270,11 @@ mod tests {
         let report = Adjacency::build(&fine).report(&fine);
 
         assert!(report.is_watertight(), "{}", report.summary());
-        assert_eq!(report.genus, Some(1), "subdivision must not change topology");
+        assert_eq!(
+            report.genus,
+            Some(1),
+            "subdivision must not change topology"
+        );
     }
 
     #[test]
@@ -399,9 +403,8 @@ mod tests {
         // Dent one corner.
         cage.positions[0] *= 1.6;
 
-        let energy_of = |m: &Mesh<f64>| -> f64 {
-            crate::smooth::laplacian_energy(&loop_subdivide(m).unwrap())
-        };
+        let energy_of =
+            |m: &Mesh<f64>| -> f64 { crate::smooth::laplacian_energy(&loop_subdivide(m).unwrap()) };
         let before = energy_of(&cage);
 
         let report = crate::minimize(
@@ -416,7 +419,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(report.final_loss < report.initial_loss, "{}", report.summary());
+        assert!(
+            report.final_loss < report.initial_loss,
+            "{}",
+            report.summary()
+        );
         assert!(energy_of(&cage) < before);
     }
 }

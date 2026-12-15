@@ -115,11 +115,7 @@ impl<S: Scalar> Mat3<S> {
     }
 
     pub fn to_f64(&self) -> Mat3<f64> {
-        Mat3::from_columns(
-            self.c[0].to_f64(),
-            self.c[1].to_f64(),
-            self.c[2].to_f64(),
-        )
+        Mat3::from_columns(self.c[0].to_f64(), self.c[1].to_f64(), self.c[2].to_f64())
     }
 }
 

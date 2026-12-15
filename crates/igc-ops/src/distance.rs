@@ -320,11 +320,7 @@ pub fn closest_point_on_triangle<S: Scalar>(p: Vec3<S>, t: &[Vec3<S>; 3]) -> Vec
 /// The BVH picks the triangle in `f64`; the returned distance is recomputed in
 /// `S`, so gradients flow to the *target's* vertices. That is the direction that
 /// matters for fitting a mesh to a fixed point cloud.
-pub fn distances_to_mesh<S: Scalar>(
-    points: &[Vec3<S>],
-    target: &Mesh<S>,
-    bvh: &Bvh,
-) -> Vec<S> {
+pub fn distances_to_mesh<S: Scalar>(points: &[Vec3<S>], target: &Mesh<S>, bvh: &Bvh) -> Vec<S> {
     let triangulated = target.triangulated();
     points
         .iter()
@@ -378,8 +374,8 @@ pub fn chamfer_distance<S: Scalar>(mesh: &Mesh<S>, cloud: &PointCloud<S>) -> Res
 
     // Cloud to mesh.
     let forward = distances_to_mesh(&cloud.positions, mesh, &bvh);
-    let forward_term = stable_sum(forward.iter().map(|d| *d * *d))
-        / S::from_f64(forward.len() as f64);
+    let forward_term =
+        stable_sum(forward.iter().map(|d| *d * *d)) / S::from_f64(forward.len() as f64);
 
     // Mesh to cloud, sampled at the mesh's vertices. Sampling the surface would
     // be more faithful and needs a random stream; vertices are deterministic,
@@ -478,7 +474,9 @@ mod tests {
             Vec3::new(0.0, 1.0, 0.0),
         ];
         // Beyond vertex a.
-        assert!((closest_point_on_triangle(Vec3::new(-1.0, -1.0, 0.0), &t) - t[0]).length() < 1e-12);
+        assert!(
+            (closest_point_on_triangle(Vec3::new(-1.0, -1.0, 0.0), &t) - t[0]).length() < 1e-12
+        );
         // Beyond vertex b.
         assert!((closest_point_on_triangle(Vec3::new(2.0, -0.5, 0.0), &t) - t[1]).length() < 1e-12);
         // Off the a-b edge.
@@ -524,7 +522,10 @@ mod tests {
     fn the_hierarchy_actually_branches() {
         let mesh = primitives::sphere_mesh::<f64>(1.0, 20, 10);
         let bvh = Bvh::build(&mesh).unwrap();
-        assert!(bvh.node_count() > 1, "a 360-triangle mesh must not be one leaf");
+        assert!(
+            bvh.node_count() > 1,
+            "a 360-triangle mesh must not be one leaf"
+        );
         assert!(bvh.triangle_count() > 300);
     }
 
@@ -590,7 +591,13 @@ mod tests {
         let cloud_points: Vec<Vec3<Var>> = target
             .positions
             .iter()
-            .map(|p| Vec3::new(Var::constant(p.x()), Var::constant(p.y()), Var::constant(p.z())))
+            .map(|p| {
+                Vec3::new(
+                    Var::constant(p.x()),
+                    Var::constant(p.y()),
+                    Var::constant(p.z()),
+                )
+            })
             .collect();
         let cloud = PointCloud::from_points(cloud_points);
 
@@ -627,10 +634,7 @@ mod tests {
     #[test]
     fn the_worst_case_distance_exceeds_the_average() {
         let sphere = primitives::sphere_mesh::<f64>(1.0, 32, 16);
-        let points = vec![
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 0.0, 5.0),
-        ];
+        let points = vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 5.0)];
         let worst = hausdorff_one_sided(&points, &sphere).unwrap();
         assert!((worst - 4.0).abs() < 1e-2, "got {worst}");
     }

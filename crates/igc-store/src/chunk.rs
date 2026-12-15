@@ -313,7 +313,10 @@ mod tests {
     fn a_verified_read_of_intact_data_succeeds() {
         let store = MemoryStore::new();
         let id = store.put(b"intact").unwrap();
-        assert_eq!(store.get_verified(id).unwrap().as_deref(), Some(&b"intact"[..]));
+        assert_eq!(
+            store.get_verified(id).unwrap().as_deref(),
+            Some(&b"intact"[..])
+        );
     }
 
     #[test]
@@ -334,7 +337,10 @@ mod tests {
         let id = store.put(b"sharded").unwrap();
 
         let expected = dir.join(&id.to_hex()[..2]);
-        assert!(expected.is_dir(), "chunks must not all land in one directory");
+        assert!(
+            expected.is_dir(),
+            "chunks must not all land in one directory"
+        );
         // And no temporary file is left behind.
         assert!(store.get(id).unwrap().is_some());
         let leftovers: Vec<_> = std::fs::read_dir(&expected)

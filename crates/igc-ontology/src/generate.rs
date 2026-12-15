@@ -67,7 +67,11 @@ impl Rng {
     }
 
     pub fn below(&mut self, n: usize) -> usize {
-        if n == 0 { 0 } else { (self.next_u64() % n as u64) as usize }
+        if n == 0 {
+            0
+        } else {
+            (self.next_u64() % n as u64) as usize
+        }
     }
 
     pub fn choose<'a, T>(&mut self, items: &'a [T]) -> Option<&'a T> {
@@ -184,7 +188,11 @@ impl<'a> Generator<'a> {
                 // overshot by the cast.
                 let lo = lo.ceil();
                 let hi = hi.floor();
-                let v = if lo > hi { lo } else { self.rng.range(lo, hi).round() };
+                let v = if lo > hi {
+                    lo
+                } else {
+                    self.rng.range(lo, hi).round()
+                };
                 Value::Int(v as i64)
             }
 
@@ -254,9 +262,10 @@ impl<'a> Generator<'a> {
                 (_, Some(max)) => Value::Int(max as i64 + 1),
                 (None, None) => return None,
             },
-            ValueType::Enum { values } => {
-                Value::Text(format!("not_{}", values.first().cloned().unwrap_or_default()))
-            }
+            ValueType::Enum { values } => Value::Text(format!(
+                "not_{}",
+                values.first().cloned().unwrap_or_default()
+            )),
             ValueType::Vec3 { .. } => Value::Vec3([f64::NAN, 0.0, 0.0]),
             ValueType::Bool => Value::Int(1),
             ValueType::Text => Value::Int(0),
@@ -372,7 +381,11 @@ mod tests {
         let generator = Generator::new(&ontology, 1);
 
         let names = |o: &Observation| -> Vec<String> {
-            generator.available(o).iter().map(|d| d.id.clone()).collect()
+            generator
+                .available(o)
+                .iter()
+                .map(|d| d.id.clone())
+                .collect()
         };
 
         assert!(!names(&world_with(1)).contains(&"merge".to_string()));
@@ -387,7 +400,11 @@ mod tests {
         let generator = Generator::new(&ontology, 1);
         let empty = Observation::default();
 
-        let names: Vec<String> = generator.available(&empty).iter().map(|d| d.id.clone()).collect();
+        let names: Vec<String> = generator
+            .available(&empty)
+            .iter()
+            .map(|d| d.id.clone())
+            .collect();
         assert_eq!(names, vec!["create"]);
     }
 
@@ -423,7 +440,10 @@ mod tests {
                 omitted += 1;
             }
         }
-        assert!(given > 10 && omitted > 10, "{given} given, {omitted} omitted");
+        assert!(
+            given > 10 && omitted > 10,
+            "{given} given, {omitted} omitted"
+        );
     }
 
     #[test]
@@ -434,7 +454,10 @@ mod tests {
         let mut generator = Generator::new(&ontology, 3);
 
         for _ in 0..1000 {
-            let radius = generator.action_for(def, &world).float(def, "radius").unwrap();
+            let radius = generator
+                .action_for(def, &world)
+                .float(def, "radius")
+                .unwrap();
             assert!(radius > 0.0, "generated a non-positive radius {radius}");
             assert!(radius.is_finite());
         }
@@ -455,7 +478,9 @@ mod tests {
             ValueType::Bool,
             ValueType::Text,
         ] {
-            let bad = generator.invalid_value(&ty).expect("a counterexample exists");
+            let bad = generator
+                .invalid_value(&ty)
+                .expect("a counterexample exists");
             assert!(
                 ty.check(&bad).is_err(),
                 "{:?} accepted its own counterexample {bad}",

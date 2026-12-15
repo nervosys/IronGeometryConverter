@@ -59,10 +59,10 @@
 
 use igc_autodiff::Scalar;
 use igc_core::{IronError, Result, Vec3};
-use igc_geom::topology::Adjacency;
 use igc_geom::Mesh;
-use igc_ops::distance::closest_point_on_triangle;
+use igc_geom::topology::Adjacency;
 use igc_ops::Bvh;
+use igc_ops::distance::closest_point_on_triangle;
 
 /// Everything needed to decide inside from outside, built once and reused.
 ///
@@ -136,7 +136,11 @@ impl SignedDistance {
             triangles.push(tri);
             // Unnormalised would let a large triangle outvote a small one at a
             // shared edge; the pseudonormal is defined on unit normals.
-            face_normals.push((tri[1] - tri[0]).cross(tri[2] - tri[0]).normalize_or(Vec3::zero()));
+            face_normals.push(
+                (tri[1] - tri[0])
+                    .cross(tri[2] - tri[0])
+                    .normalize_or(Vec3::zero()),
+            );
             let corners = triangulated.face(f);
             indices.push([corners[0], corners[1], corners[2]]);
         }
@@ -564,8 +568,7 @@ mod tests {
             let _tape = Tape::scope();
             let (tracked, vars) = mesh.as_variables();
             let field = SignedDistance::build(&tracked).unwrap();
-            let lifted: Vec<Vec3<Var>> =
-                queries.iter().map(|q| q.map(Var::from_f64)).collect();
+            let lifted: Vec<Vec3<Var>> = queries.iter().map(|q| q.map(Var::from_f64)).collect();
             let loss: Var = signed_distances(&lifted, &tracked, &field)
                 .iter()
                 .map(|d| *d * *d)
@@ -622,7 +625,10 @@ mod tests {
         // The value is right: one radius inside, less the faceting of a coarse
         // tessellation.
         assert!(d < 0.0, "the centre must be inside");
-        assert!((d.abs() - 1.0).abs() < 0.05, "expected about one radius, got {d}");
+        assert!(
+            (d.abs() - 1.0).abs() < 0.05,
+            "expected about one radius, got {d}"
+        );
 
         // And it is stable under perturbation, even though its attribution is
         // not.
@@ -679,8 +685,14 @@ mod tests {
             assert!((x - y).abs() < 1e-12, "at {q:?}: {x} vs {y}");
         }
         // And the answers are the ones geometry gives, not merely consistent.
-        assert!((from_inverted[0] + 1.0).abs() < 1e-12, "the centre is 1 inside");
-        assert!((from_inverted[2] - 2.0).abs() < 1e-12, "3 units out is 2 outside");
+        assert!(
+            (from_inverted[0] + 1.0).abs() < 1e-12,
+            "the centre is 1 inside"
+        );
+        assert!(
+            (from_inverted[2] - 2.0).abs() < 1e-12,
+            "3 units out is 2 outside"
+        );
     }
 
     #[test]
@@ -795,7 +807,10 @@ mod tests {
         for (segments, rings) in [(8, 4), (24, 12), (32, 16), (64, 32)] {
             let mesh = primitives::sphere_mesh::<f64>(1.0, segments, rings);
             let volume = mesh.signed_volume();
-            assert!(volume > 0.0, "sphere {segments}x{rings} has signed volume {volume}");
+            assert!(
+                volume > 0.0,
+                "sphere {segments}x{rings} has signed volume {volume}"
+            );
             SignedDistance::build(&mesh)
                 .unwrap_or_else(|e| panic!("sphere {segments}x{rings}: {e}"));
         }

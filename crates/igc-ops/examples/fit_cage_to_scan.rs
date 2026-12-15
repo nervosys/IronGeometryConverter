@@ -57,7 +57,11 @@ fn main() {
     let before_surface = refine(&cage);
     let before = deviation(&before_surface, &scan);
 
-    println!("cage            {} vertices ({} parameters)", cage.num_vertices(), cage.num_vertices() * 3);
+    println!(
+        "cage            {} vertices ({} parameters)",
+        cage.num_vertices(),
+        cage.num_vertices() * 3
+    );
     println!("driven surface  {} faces", before_surface.num_faces());
     println!("scan            {} points", scan.len());
     println!("worst deviation {before:.4} before fitting\n");
@@ -106,12 +110,23 @@ fn main() {
     let after = deviation(&after_surface, &scan);
 
     println!("{}", report.summary());
-    println!("worst deviation {before:.4} -> {after:.4}  ({:.0}% closer)", (1.0 - after / before) * 100.0);
-    println!("{} iterations in {:.2}s", report.iterations_run, elapsed.as_secs_f64());
+    println!(
+        "worst deviation {before:.4} -> {after:.4}  ({:.0}% closer)",
+        (1.0 - after / before) * 100.0
+    );
+    println!(
+        "{} iterations in {:.2}s",
+        report.iterations_run,
+        elapsed.as_secs_f64()
+    );
 
     // The cage has grown toward the sphere it never saw directly.
-    let radius = cage.positions.iter().map(|p| p.length()).sum::<f64>() / cage.num_vertices() as f64;
-    println!("\nmean cage radius {radius:.4} (started at {:.4})", 0.5 * 3f64.sqrt());
+    let radius =
+        cage.positions.iter().map(|p| p.length()).sum::<f64>() / cage.num_vertices() as f64;
+    println!(
+        "\nmean cage radius {radius:.4} (started at {:.4})",
+        0.5 * 3f64.sqrt()
+    );
 
     assert!(after < before, "the fit must improve");
 }

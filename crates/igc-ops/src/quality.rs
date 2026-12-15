@@ -292,9 +292,7 @@ pub fn quality_report<S: Scalar>(mesh: &Mesh<S>, threshold: f64) -> QualityRepor
         total += shape;
         report.worst_shape = report.worst_shape.min(shape);
         report.worst_skewness = report.worst_skewness.max(quality.skewness.value());
-        report.worst_aspect_ratio = report
-            .worst_aspect_ratio
-            .max(quality.aspect_ratio.value());
+        report.worst_aspect_ratio = report.worst_aspect_ratio.max(quality.aspect_ratio.value());
         report.min_angle_degrees = report.min_angle_degrees.min(quality.min_angle_degrees());
         report.max_angle_degrees = report.max_angle_degrees.max(quality.max_angle_degrees());
 
@@ -397,7 +395,11 @@ mod tests {
         let q = triangle_quality(&equilateral());
 
         assert!((q.shape - 1.0).abs() < 1e-12, "shape {}", q.shape);
-        assert!((q.aspect_ratio - 1.0).abs() < 1e-12, "aspect {}", q.aspect_ratio);
+        assert!(
+            (q.aspect_ratio - 1.0).abs() < 1e-12,
+            "aspect {}",
+            q.aspect_ratio
+        );
         assert!(q.skewness < 1e-12, "skewness {}", q.skewness);
         assert!((q.min_angle_degrees() - 60.0).abs() < 1e-9);
         assert!((q.max_angle_degrees() - 60.0).abs() < 1e-9);
@@ -412,7 +414,11 @@ mod tests {
         for scale in [1e-6, 1.0, 1e6] {
             let scaled = [base[0] * scale, base[1] * scale, base[2] * scale];
             let q = triangle_quality(&scaled);
-            assert!((q.shape - 1.0).abs() < 1e-9, "at scale {scale}: {}", q.shape);
+            assert!(
+                (q.shape - 1.0).abs() < 1e-9,
+                "at scale {scale}: {}",
+                q.shape
+            );
             assert!((q.aspect_ratio - 1.0).abs() < 1e-9);
         }
     }
@@ -432,7 +438,11 @@ mod tests {
         assert!(q.shape < 0.1, "shape {}", q.shape);
         assert!(q.aspect_ratio > 10.0, "aspect {}", q.aspect_ratio);
         assert!(q.min_angle_degrees() < 2.0);
-        assert!(q.max_angle_degrees() < 160.0, "not a cap: {}", q.max_angle_degrees());
+        assert!(
+            q.max_angle_degrees() < 160.0,
+            "not a cap: {}",
+            q.max_angle_degrees()
+        );
         assert_eq!(q.defect(DEFAULT_THRESHOLD), Some(Defect::Needle));
     }
 
@@ -446,7 +456,11 @@ mod tests {
         ];
         let q = triangle_quality(&cap);
 
-        assert!(q.max_angle_degrees() > 160.0, "max angle {}", q.max_angle_degrees());
+        assert!(
+            q.max_angle_degrees() > 160.0,
+            "max angle {}",
+            q.max_angle_degrees()
+        );
         assert_eq!(q.defect(DEFAULT_THRESHOLD), Some(Defect::Cap));
     }
 
@@ -511,7 +525,11 @@ mod tests {
         assert!(!report.is_solver_ready(), "{}", report.summary());
         assert!(report.poor > 0);
         assert!(report.worst_shape < DEFAULT_THRESHOLD);
-        assert!(report.summary().contains("below quality"), "{}", report.summary());
+        assert!(
+            report.summary().contains("below quality"),
+            "{}",
+            report.summary()
+        );
     }
 
     #[test]
@@ -521,7 +539,11 @@ mod tests {
 
         assert!(report.is_solver_ready(), "{}", report.summary());
         assert_eq!(report.poor, 0);
-        assert!(report.summary().contains("all above"), "{}", report.summary());
+        assert!(
+            report.summary().contains("all above"),
+            "{}",
+            report.summary()
+        );
     }
 
     #[test]
@@ -571,7 +593,11 @@ mod tests {
         let report = improve_quality(&mut mesh, 150, 0.05).unwrap();
         let after = quality_report(&mesh, DEFAULT_THRESHOLD);
 
-        assert!(report.final_loss < report.initial_loss, "{}", report.summary());
+        assert!(
+            report.final_loss < report.initial_loss,
+            "{}",
+            report.summary()
+        );
         assert!(
             after.worst_shape > before.worst_shape,
             "worst element {} -> {}",

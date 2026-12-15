@@ -349,7 +349,11 @@ pub fn orient_outward<S: igc_autodiff::Scalar>(mesh: &mut Mesh<S>) -> Result<boo
 /// file is concerned — into the separate parts an assembly actually contains.
 pub fn split_components<S: igc_autodiff::Scalar>(mesh: &Mesh<S>) -> Vec<Mesh<S>> {
     let components = Adjacency::build(mesh).face_components(mesh);
-    let count = components.iter().copied().max().map_or(0, |m| m as usize + 1);
+    let count = components
+        .iter()
+        .copied()
+        .max()
+        .map_or(0, |m| m as usize + 1);
     if count <= 1 {
         return vec![mesh.clone()];
     }
@@ -488,7 +492,10 @@ mod tests {
     fn welding_reconstructs_shared_vertices() {
         let mut mesh = unwelded_cube();
         assert_eq!(mesh.num_vertices(), 36);
-        assert!(!Adjacency::build(&mesh).is_closed(), "unwelded is not closed");
+        assert!(
+            !Adjacency::build(&mesh).is_closed(),
+            "unwelded is not closed"
+        );
 
         let removed = weld_vertices(&mut mesh, 1e-9).unwrap();
 
@@ -576,7 +583,11 @@ mod tests {
     fn one_flipped_face_is_brought_back_into_line() {
         let mut cube = primitives::box_mesh::<f64>(Vec3::splat(2.0));
         cube.indices.swap(0, 1);
-        assert!(!Adjacency::build(&cube).inconsistently_wound_edges().is_empty());
+        assert!(
+            !Adjacency::build(&cube)
+                .inconsistently_wound_edges()
+                .is_empty()
+        );
 
         let flipped = unify_winding(&mut cube).unwrap();
 

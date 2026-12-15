@@ -66,7 +66,8 @@ impl Campaign {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.excluding.extend(operations.into_iter().map(Into::into));
+        self.excluding
+            .extend(operations.into_iter().map(Into::into));
         self
     }
 }
@@ -235,9 +236,12 @@ pub fn run(world: &mut dyn World, campaign: Campaign) -> Report {
         let outcome = world.perform(&action);
         match &outcome {
             Outcome::Failed { error } => {
-                fail(FailureKind::Failed {
-                    error: error.clone(),
-                }, &mut report);
+                fail(
+                    FailureKind::Failed {
+                        error: error.clone(),
+                    },
+                    &mut report,
+                );
                 continue;
             }
             Outcome::Refused { reason } => {
@@ -286,9 +290,7 @@ pub fn run(world: &mut dyn World, campaign: Campaign) -> Report {
                 .operation_named(&action.operation)
                 .is_some_and(|d| d.reversible)
         {
-            check_reversibility(world, &before, &after, &mut |kind| {
-                fail(kind, &mut report)
-            });
+            check_reversibility(world, &before, &after, &mut |kind| fail(kind, &mut report));
         }
     }
 
@@ -341,7 +343,11 @@ pub fn replay(world: &mut dyn World, actions: &[Action]) -> Vec<Outcome> {
 ///
 /// `rebuild` must produce a world in the same starting state each time, which is
 /// what makes the comparison meaningful.
-pub fn shrink<F, W>(history: &[Action], mut rebuild: F, still_fails: &dyn Fn(&[Outcome]) -> bool) -> Vec<Action>
+pub fn shrink<F, W>(
+    history: &[Action],
+    mut rebuild: F,
+    still_fails: &dyn Fn(&[Outcome]) -> bool,
+) -> Vec<Action>
 where
     F: FnMut() -> W,
     W: World,
@@ -378,7 +384,10 @@ pub fn assert_conformant(world: &mut dyn World, campaign: Campaign) {
     // A schema that does not describe itself consistently makes every
     // conclusion below meaningless, so it is checked first.
     if let Err(problems) = world.ontology().validate() {
-        panic!("the ontology is not internally consistent:\n  {}", problems.join("\n  "));
+        panic!(
+            "the ontology is not internally consistent:\n  {}",
+            problems.join("\n  ")
+        );
     }
 
     let report = run(world, campaign);
@@ -551,7 +560,8 @@ mod tests {
             }
             match self.undo_stack.pop() {
                 Some(previous) => {
-                    self.redo_stack.push(std::mem::replace(&mut self.items, previous));
+                    self.redo_stack
+                        .push(std::mem::replace(&mut self.items, previous));
                     true
                 }
                 None => false,
@@ -561,7 +571,8 @@ mod tests {
         fn redo(&mut self) -> bool {
             match self.redo_stack.pop() {
                 Some(next) => {
-                    self.undo_stack.push(std::mem::replace(&mut self.items, next));
+                    self.undo_stack
+                        .push(std::mem::replace(&mut self.items, next));
                     true
                 }
                 None => false,
@@ -613,7 +624,11 @@ mod tests {
             .iter()
             .find(|f| matches!(f.kind, FailureKind::InvariantViolated(_)))
             .expect("the duplicate id must be caught");
-        assert!(failure.describe().contains("ids_unique"), "{}", failure.describe());
+        assert!(
+            failure.describe().contains("ids_unique"),
+            "{}",
+            failure.describe()
+        );
     }
 
     #[test]
@@ -687,7 +702,11 @@ mod tests {
         };
 
         let shrunk = shrink(&history, Boxes::new, &condition);
-        assert!(shrunk.len() < history.len(), "{} actions remain", shrunk.len());
+        assert!(
+            shrunk.len() < history.len(),
+            "{} actions remain",
+            shrunk.len()
+        );
         // One `add` and the `count` are all that is needed.
         assert_eq!(shrunk.len(), 2, "{shrunk:?}");
     }
@@ -706,10 +725,7 @@ mod tests {
     fn execute_reports_unmet_preconditions_before_reaching_the_world() {
         let mut world = Boxes::new();
         // `remove` requires at least one box; none exists.
-        let reason = assert_refuses(
-            &mut world,
-            &Action::new("remove").with("box", Value::id(1)),
-        );
+        let reason = assert_refuses(&mut world, &Action::new("remove").with("box", Value::id(1)));
         assert!(reason.contains("count(box) >= 1"), "{reason}");
     }
 

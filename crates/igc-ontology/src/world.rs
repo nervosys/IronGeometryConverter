@@ -488,7 +488,10 @@ mod tests {
     #[test]
     fn diff_of_identical_states_is_none() {
         let mut a = Observation::default();
-        a.add("body", Instance::new(1, "Box").with("faces", Value::Int(12)));
+        a.add(
+            "body",
+            Instance::new(1, "Box").with("faces", Value::Int(12)),
+        );
         a.set_fact("watertight", Value::Bool(true));
         assert_eq!(a.diff(&a.clone()), None);
     }
@@ -509,7 +512,9 @@ mod tests {
         assert!(outcome.is_ok());
         // Data on a refusal is silently ignored rather than mis-stored.
         assert_eq!(
-            Outcome::refused("no").with_data("volume", Value::Float(1.0)).data("volume"),
+            Outcome::refused("no")
+                .with_data("volume", Value::Float(1.0))
+                .data("volume"),
             None
         );
     }

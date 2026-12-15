@@ -2985,8 +2985,7 @@ fn triangulate(
     if curved {
         // Sorted: hash order differs per run, and with a flip budget the order
         // decides the result, so unsorted the same face tessellated differently.
-        let mut all: Vec<(u32, u32)> =
-            soup.edges.keys().filter(|(a, b)| a < b).copied().collect();
+        let mut all: Vec<(u32, u32)> = soup.edges.keys().filter(|(a, b)| a < b).copied().collect();
         all.sort_unstable();
         let limit = 50 * (soup.tris.len() + 16);
         soup.legalize(all, eps, limit);
