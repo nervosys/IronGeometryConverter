@@ -139,6 +139,7 @@ impl Ctx {
             start: a,
             end: b,
             curve: Some(curve),
+            material: None,
         });
         (self.brep.edges.len() - 1) as u32
     }

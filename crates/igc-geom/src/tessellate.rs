@@ -3058,6 +3058,7 @@ mod tests {
             start: s,
             end: e,
             curve: None,
+            material: None,
         });
         (b.edges.len() - 1) as u32
     }
@@ -3074,6 +3075,7 @@ mod tests {
             start: s,
             end: e,
             curve: Some((b.curves.len() - 1) as u32),
+            material: None,
         });
         (b.edges.len() - 1) as u32
     }
@@ -3997,6 +3999,7 @@ mod tests {
                 start: a,
                 end: e,
                 curve: Some(0),
+                material: None,
             });
             let e1 = line(&mut b, e, top);
             let e2 = line(&mut b, top, a);
@@ -4204,6 +4207,7 @@ mod tests {
             start: a,
             end: a,
             curve: Some(0),
+            material: None,
         });
         let l = lp(&mut b, &[(0, false)]);
         face(

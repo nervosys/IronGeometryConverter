@@ -735,6 +735,7 @@ fn make_edge(c: &mut Ctx, a: u32, b: u32, seg: &Seg) -> u32 {
         start: a,
         end: b,
         curve: Some(curve),
+        material: None,
     });
     (c.brep.edges.len() - 1) as u32
 }

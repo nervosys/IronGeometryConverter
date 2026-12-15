@@ -154,6 +154,13 @@ pub struct BrepEdge {
     /// Index into [`Brep::curves`], or `None` for an edge whose geometry the
     /// source file did not supply.
     pub curve: Option<u32>,
+    /// The edge's material, as an index into the owning document's material
+    /// table, when the source file coloured its curves: STEP's `CURVE_STYLE`,
+    /// for one. It colours the edge when the model is drawn as wires, and is
+    /// separate from the faces' colours, which a file may set differently.
+    /// `None` leaves the edge uncoloured.
+    #[serde(default)]
+    pub material: Option<u32>,
 }
 
 /// A closed circuit of edges bounding part of a face.
@@ -454,6 +461,7 @@ mod tests {
                 start: i,
                 end: (i + 1) % 4,
                 curve: None,
+                material: None,
             });
         }
         b.loops.push(Loop {
@@ -509,6 +517,7 @@ mod tests {
             start: 0,
             end: 3,
             curve: None,
+            material: None,
         };
         b.loops[0].edges[3] = EdgeUse {
             edge: 3,
