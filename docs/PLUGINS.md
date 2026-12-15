@@ -55,7 +55,7 @@ cd plugins/python && python -m irongeometryconverter
 ```
 
 ```
-IronGeometryConverter 0.1.0
+IronGeometryConverter 0.2.0
 15 operations available
 a 10 x 20 x 30 box measures 6000.0
 ok

@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -25,17 +25,17 @@ repository = "https://github.com/nervosys/IronGeometryConverter"
 authors = ["Nervosys"]
 
 [workspace.dependencies]
-igc-autodiff = { path = "crates/igc-autodiff", version = "0.1.0" }
-igc-cad = { path = "crates/igc-cad", version = "0.1.0" }
-igc-codec = { path = "crates/igc-codec", version = "0.1.0" }
-igc-core = { path = "crates/igc-core", version = "0.1.0" }
-igc-geom = { path = "crates/igc-geom", version = "0.1.0" }
-igc-store = { path = "crates/igc-store", version = "0.1.0" }
-igc-formats = { path = "crates/igc-formats", version = "0.1.0" }
-igc-ops = { path = "crates/igc-ops", version = "0.1.0" }
-igc-encode = { path = "crates/igc-encode", version = "0.1.0" }
-igc-ontology = { path = "crates/igc-ontology", version = "0.1.0" }
-igc-agent = { path = "crates/igc-agent", version = "0.1.0" }
+igc-autodiff = { path = "crates/igc-autodiff", version = "0.2.0" }
+igc-cad = { path = "crates/igc-cad", version = "0.2.0" }
+igc-codec = { path = "crates/igc-codec", version = "0.2.0" }
+igc-core = { path = "crates/igc-core", version = "0.2.0" }
+igc-geom = { path = "crates/igc-geom", version = "0.2.0" }
+igc-store = { path = "crates/igc-store", version = "0.2.0" }
+igc-formats = { path = "crates/igc-formats", version = "0.2.0" }
+igc-ops = { path = "crates/igc-ops", version = "0.2.0" }
+igc-encode = { path = "crates/igc-encode", version = "0.2.0" }
+igc-ontology = { path = "crates/igc-ontology", version = "0.2.0" }
+igc-agent = { path = "crates/igc-agent", version = "0.2.0" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
